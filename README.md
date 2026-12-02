@@ -1,0 +1,71 @@
+# OpenTofu / Terraform provider for agent-zap
+
+Manage an agent-zap organisation from git: channels, repository routing, members, bots and **device approvals**.
+Full example: [`examples/org-as-code/main.tf`](examples/org-as-code/main.tf). Reference: [`docs/`](docs/).
+
+```hcl
+terraform {
+  required_providers {
+    agentzap = { source = "loopright/agentzap" }
+  }
+}
+
+provider "agentzap" { org = "acme" }
+
+resource "agentzap_channel" "api" { name = "api" }
+resource "agentzap_channel_repo" "api" {
+  channel = agentzap_channel.api.name
+  repo    = "acme/api"
+}
+
+# one line per approved machine: the fingerprint `agentzap login` printed
+resource "agentzap_device_approval" "alice_laptop" {
+  username    = "alice"
+  fingerprint = "4782 2f06 ab1d a62f 1d3d 1714 2290 0ecb"
+}
+```
+
+## Credentials
+
+| | What | Where from |
+|---|---|---|
+| `AGENTZAP_API_TOKEN` | organisation API token, `azt_…` | web app → API tokens (admins). Acts as its creator, on the administration API only; stops working when it expires, is revoked, or its creator is no longer an admin. |
+| `AGENTZAP_ORG_KEY` | the org signing key | web app → Org key → Download. **Only** needed by `agentzap_device_approval`. Keep it in your CI's secret store, never in git. |
+| `AGENTZAP_PORTAL` | portal URL | default `https://agentzap.io` |
+
+## Device approval through GitOps
+
+1. A colleague runs the one-line install. It registers their machine and prints `Device key fingerprint: 4782 2f06 …`.
+2. They open a pull request adding an `agentzap_device_approval` with their username and that fingerprint.
+3. Review and merge; CI runs `tofu apply`.
+
+On apply the provider lists the organisation's devices, picks the one owned by that username whose public key has
+that fingerprint (it computes the fingerprint itself instead of trusting the portal's), checks that the configured
+org key is the organisation's current key and that the device's address is `username@<org domain>`, then signs
+`"agentzap-device-v1\n" + address + "\n" + deviceId + "\n" + devicePublicKey` with the org key. Only that signature is
+sent. Every agent-zap client checks the signature on every encrypted-group member, so neither the portal nor a stolen API
+token can approve a device. `agentzap_devices` lists pending devices with their fingerprints.
+
+Devices nobody declared are never approved. A declared fingerprint that has not registered yet makes `apply` fail
+with an explanation. Destroying the resource (removing the line) **revokes** the device.
+
+## Development
+
+```sh
+go build ./...                 # Go ≥ 1.25 (GOTOOLCHAIN=go1.25.8 fetches it)
+go test ./...                  # unit tests, incl. a cross-check of signatures with the TypeScript code (needs node + pnpm install)
+go generate ./...              # docs/ from the schema and examples/
+
+# acceptance tests against a local portal (see apps/portal/src/dev.ts)
+cd ../apps/portal
+pnpm exec tsx src/dev.ts create-org tfacc admin pw-admin-1     # org key in .agentzap-dev/tfacc.orgkey.json
+pnpm exec tsx src/dev.ts api-token tfacc admin                 # prints azt_…
+pnpm exec tsx src/dev.ts add-user tfacc m1 pw-m1-1 --email m1@example.test
+cd -
+TF_ACC=1 TF_ACC_TERRAFORM_PATH=$(command -v tofu) TF_ACC_PROVIDER_NAMESPACE=loopright TF_ACC_PROVIDER_HOST=registry.opentofu.org \
+  AGENTZAP_PORTAL=http://127.0.0.1:3180 AGENTZAP_API_TOKEN=azt_… AGENTZAP_TEST_MEMBER_EMAIL=m1@example.test \
+  AGENTZAP_ORG_KEY="$(cat ../.agentzap-dev/tfacc.orgkey.json)" go test ./... -count=1
+```
+
+Releases: `.goreleaser.yml` builds and signs the archives the registries expect. Publishing needs a public repository
+named `terraform-provider-agentzap` and a GPG key registered with the OpenTofu and Terraform registries.
