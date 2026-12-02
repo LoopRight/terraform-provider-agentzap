@@ -1,4 +1,4 @@
-module github.com/LoopRight/agent-zap/terraform-provider-agentzap
+module github.com/LoopRight/terraform-provider-agentzap
 
 go 1.25.8
 

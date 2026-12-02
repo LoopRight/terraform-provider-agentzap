@@ -7,7 +7,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/LoopRight/agent-zap/terraform-provider-agentzap/internal/client"
+	"github.com/LoopRight/terraform-provider-agentzap/internal/client"
 )
 
 // ---- agentzap_org ----

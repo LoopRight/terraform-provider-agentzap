@@ -13,7 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/LoopRight/agent-zap/terraform-provider-agentzap/internal/client"
+	"github.com/LoopRight/terraform-provider-agentzap/internal/client"
 )
 
 // agentzap_channel: a channel. Destroying it archives it (its history stays); declaring it again un-archives it.
