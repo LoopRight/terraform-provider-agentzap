@@ -79,7 +79,10 @@ func TestMatchesTypeScriptImplementation(t *testing.T) {
 	}
 	k, _ := ParseOrgKey(base64.StdEncoding.EncodeToString(seed))
 	devicePub := base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(make([]byte, 32)).Public().(ed25519.PublicKey))
-	sig := k.SignDevice("alice@acme.agentzap.io", "AbCdEf1234", devicePub)
+	sig, err := k.SignDevice("alice@acme.agentzap.io", "AbCdEf1234", devicePub, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	fp, _ := Fingerprint(devicePub)
 	// the portal verifies approvals with @noble/curves (apps/portal), so the check runs there
 	script := `

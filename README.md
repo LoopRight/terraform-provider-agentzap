@@ -50,10 +50,17 @@ that fingerprint (it computes the fingerprint itself instead of trusting the por
 org key is the organisation's current key and that the device's address is `username@<org domain>`, then signs
 `"agentzap-device-v1\n" + address + "\n" + deviceId + "\n" + devicePublicKey` with the org key. Only that signature is
 sent. Every agent-zap client checks the signature on every encrypted-group member, so neither the portal nor a stolen API
-token can approve a device. `agentzap_devices` lists pending devices with their fingerprints.
+token can approve a device. `agentzap_devices` lists pending devices with their fingerprints and roles. (A hybrid,
+post-quantum org key signs the v2 bytes instead, which also bind the device's ML-DSA-87 key.)
 
 Devices nobody declared are never approved. A declared fingerprint that has not registered yet makes `apply` fail
 with an explanation. Destroying the resource (removing the line) **revokes** the device.
+
+A device has a **role**, which the org key signs too: `member` (the default) or `post-only`, a write-only sealed sender
+such as the inbound-mail bridge that may post sealed messages but that clients never add to an MLS group. For
+`post-only` the signed bytes end in `"\nrole=post-only"` (member bytes are unchanged). Declare it with
+`role = "post-only"`; the role must match the one the device requested when it registered, so a regular agent is never
+approved as post-only by accident, nor a sealed sender as a member.
 
 ## Development
 

@@ -45,5 +45,6 @@ Read-Only:
 - `kind` (String) `user` or `bot`.
 - `last_seen_at` (String)
 - `name` (String)
+- `role` (String) `member` or `post-only` (a write-only sealed sender such as the inbound-mail bridge). For a pending device the role it requested at registration, for an approved one the attested role: copy it into the `agentzap_device_approval`'s `role`.
 - `status` (String)
 - `username` (String)

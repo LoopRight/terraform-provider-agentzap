@@ -66,6 +66,7 @@ type deviceItem struct {
 	Fingerprint types.String `tfsdk:"fingerprint"`
 	CreatedAt   types.String `tfsdk:"created_at"`
 	LastSeenAt  types.String `tfsdk:"last_seen_at"`
+	Role        types.String `tfsdk:"role"`
 }
 
 type devicesModel struct {
@@ -102,6 +103,9 @@ func (d *devicesDataSource) Schema(_ context.Context, _ datasource.SchemaRequest
 					"fingerprint":  schema.StringAttribute{Computed: true},
 					"created_at":   schema.StringAttribute{Computed: true},
 					"last_seen_at": schema.StringAttribute{Computed: true},
+					"role": schema.StringAttribute{Computed: true, MarkdownDescription: "`member` or `post-only` (a write-only sealed sender such as " +
+						"the inbound-mail bridge). For a pending device the role it requested at registration, for an approved one the attested role: " +
+						"copy it into the `agentzap_device_approval`'s `role`."},
 				}},
 			},
 		},
@@ -131,6 +135,7 @@ func (d *devicesDataSource) Read(ctx context.Context, req datasource.ReadRequest
 		m.Devices = append(m.Devices, deviceItem{
 			ID: types.StringValue(x.ID), Name: types.StringValue(x.Name), Username: types.StringValue(x.Username), Kind: types.StringValue(x.Kind),
 			Status: types.StringValue(x.Status), Fingerprint: types.StringValue(fp), CreatedAt: types.StringValue(x.CreatedAt), LastSeenAt: types.StringPointerValue(x.LastSeenAt),
+			Role: types.StringValue(x.RoleOrMember()),
 		})
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)

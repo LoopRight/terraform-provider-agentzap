@@ -56,11 +56,11 @@ func TestHybridKeyFileAndSignatures(t *testing.T) {
 	dpub, _, _ := mldsa87.GenerateKey(rand.Reader)
 	devicePq := base64.StdEncoding.EncodeToString(dpub.Bytes())
 	devicePub := base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(make([]byte, 32)).Public().(ed25519.PublicKey))
-	ed, pq, slh, err := k.SignDeviceV2("alice@acme.agentzap.io", "AbCdEf1234", devicePub, devicePq)
+	ed, pq, slh, err := k.SignDeviceV2("alice@acme.agentzap.io", "AbCdEf1234", devicePub, devicePq, "member")
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg := AttestationBytesV2("alice@acme.agentzap.io", "AbCdEf1234", devicePub, devicePq)
+	msg, _ := AttestationBytesV2("alice@acme.agentzap.io", "AbCdEf1234", devicePub, devicePq, "member")
 	edRaw, _ := base64.StdEncoding.DecodeString(ed)
 	if !ed25519.Verify(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), msg, edRaw) {
 		t.Fatal("Ed25519 half does not verify")
@@ -105,7 +105,7 @@ func TestHybridMatchesTypeScriptImplementation(t *testing.T) {
 	dpub, _, _ := mldsa87.GenerateKey(rand.Reader)
 	devicePq := base64.StdEncoding.EncodeToString(dpub.Bytes())
 	devicePub := base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(make([]byte, 32)).Public().(ed25519.PublicKey))
-	ed, pq, slh, err := k.SignDeviceV2("alice@acme.agentzap.io", "AbCdEf1234", devicePub, devicePq)
+	ed, pq, slh, err := k.SignDeviceV2("alice@acme.agentzap.io", "AbCdEf1234", devicePub, devicePq, "member")
 	if err != nil {
 		t.Fatal(err)
 	}

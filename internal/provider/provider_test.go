@@ -140,15 +140,36 @@ resource "agentzap_device_approval" "x" {
 				ExpectError: regexp.MustCompile(`No such device yet`),
 			},
 			{
+				// a member device is never approved as post-only by accident
+				Config: header + fmt.Sprintf(`
+resource "agentzap_device_approval" "x" {
+  username    = %q
+  fingerprint = %q
+  role        = "post-only"
+}`, bot, fp),
+				ExpectError: regexp.MustCompile(`Device role does not match`),
+			},
+			{
+				Config: header + fmt.Sprintf(`
+resource "agentzap_device_approval" "x" {
+  username    = %q
+  fingerprint = %q
+  role        = "reader"
+}`, bot, fp),
+				ExpectError: regexp.MustCompile(`Invalid role`),
+			},
+			{
 				Config: cfg,
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("agentzap_device_approval.ci", "id", declared),
 					resource.TestCheckResourceAttr("agentzap_device_approval.ci", "status", "approved"),
 					resource.TestCheckResourceAttr("agentzap_device_approval.ci", "name", "declared"),
 					resource.TestCheckResourceAttr("agentzap_device_approval.ci", "jid", bot+"@"+org.Domain),
+					resource.TestCheckResourceAttr("agentzap_device_approval.ci", "role", "member"),
 					// only the declared device is approved
 					resource.TestCheckResourceAttr("data.agentzap_devices.pending", "devices.#", "1"),
 					resource.TestCheckResourceAttr("data.agentzap_devices.pending", "devices.0.id", other),
+					resource.TestCheckResourceAttr("data.agentzap_devices.pending", "devices.0.role", "member"),
 					func(*terraform.State) error {
 						if s := deviceStatus(t, declared); s != "approved" {
 							return fmt.Errorf("declared device is %s", s)

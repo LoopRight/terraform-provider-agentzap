@@ -64,18 +64,26 @@ func (k *OrgKey) PqPublicB64() (mldsa, slh string) {
 	return base64.StdEncoding.EncodeToString(k.pq.mldsa.Public().(*mldsa65.PublicKey).Bytes()), base64.StdEncoding.EncodeToString(slhPub)
 }
 
-// AttestationBytesV2 is what all three halves of a hybrid org key sign (packages/protocol/src/attestation.ts).
-func AttestationBytesV2(bareJid, deviceID, sigPubB64, sigPubPqB64 string) []byte {
-	return []byte("agentzap-device-v2\n" + bareJid + "\n" + deviceID + "\n" + sigPubB64 + "\n" + sigPubPqB64)
+// AttestationBytesV2 is what all three halves of a hybrid org key sign (packages/protocol/src/attestation.ts),
+// with the role suffix for a non-member role.
+func AttestationBytesV2(bareJid, deviceID, sigPubB64, sigPubPqB64, role string) ([]byte, error) {
+	suffix, err := roleSuffix(role)
+	if err != nil {
+		return nil, err
+	}
+	return []byte("agentzap-device-v2\n" + bareJid + "\n" + deviceID + "\n" + sigPubB64 + "\n" + sigPubPqB64 + suffix), nil
 }
 
-// SignDeviceV2 returns the three base64 signatures (Ed25519, ML-DSA-65, SLH-DSA) of a v2 approval. SLH-DSA takes
-// about a second.
-func (k *OrgKey) SignDeviceV2(bareJid, deviceID, sigPubB64, sigPubPqB64 string) (orgSig, orgSigPq, orgSigSlh string, err error) {
+// SignDeviceV2 returns the three base64 signatures (Ed25519, ML-DSA-65, SLH-DSA) of a v2 approval for the given
+// role. SLH-DSA takes about a second.
+func (k *OrgKey) SignDeviceV2(bareJid, deviceID, sigPubB64, sigPubPqB64, role string) (orgSig, orgSigPq, orgSigSlh string, err error) {
 	if k.pq == nil {
 		return "", "", "", errors.New("the org key has no post-quantum halves: use the upgraded key file")
 	}
-	msg := AttestationBytesV2(bareJid, deviceID, sigPubB64, sigPubPqB64)
+	msg, err := AttestationBytesV2(bareJid, deviceID, sigPubB64, sigPubPqB64, role)
+	if err != nil {
+		return "", "", "", err
+	}
 	pqSig := make([]byte, mldsa65.SignatureSize)
 	if err := mldsa65.SignTo(k.pq.mldsa, msg, pqContext, true, pqSig); err != nil {
 		return "", "", "", err
@@ -190,14 +198,49 @@ func (k *OrgKey) PublicKeyB64() string {
 	return base64.StdEncoding.EncodeToString(k.priv.Public().(ed25519.PublicKey))
 }
 
-// AttestationBytes is what the org key signs to approve a device (packages/protocol/src/attestation.ts).
-func AttestationBytes(bareJid, deviceID, sigPubB64 string) []byte {
-	return []byte("agentzap-device-v1\n" + bareJid + "\n" + deviceID + "\n" + sigPubB64)
+// Device roles (packages/protocol DeviceRole): a member joins MLS groups and reads its rooms; a post-only device
+// (a write-only sealed sender such as the inbound-mail bridge) may post sealed messages, but clients refuse to add
+// it to any MLS group. The role is part of what the org signs.
+const (
+	RoleMember   = "member"
+	RolePostOnly = "post-only"
+)
+
+// ValidateRole accepts "" (member), "member" and "post-only".
+func ValidateRole(role string) error {
+	_, err := roleSuffix(role)
+	return err
 }
 
-// SignDevice returns the base64 approval signature for a device.
-func (k *OrgKey) SignDevice(bareJid, deviceID, sigPubB64 string) string {
-	return base64.StdEncoding.EncodeToString(ed25519.Sign(k.priv, AttestationBytes(bareJid, deviceID, sigPubB64)))
+// roleSuffix is appended to the attestation bytes for roles other than member: member keeps the original bytes,
+// so every existing attestation stays valid.
+func roleSuffix(role string) (string, error) {
+	switch role {
+	case "", RoleMember:
+		return "", nil
+	case RolePostOnly:
+		return "\nrole=" + role, nil
+	}
+	return "", fmt.Errorf("unknown device role %q (expected %q or %q)", role, RoleMember, RolePostOnly)
+}
+
+// AttestationBytes is what the org key signs to approve a device (packages/protocol/src/attestation.ts), with the
+// role suffix for a non-member role.
+func AttestationBytes(bareJid, deviceID, sigPubB64, role string) ([]byte, error) {
+	suffix, err := roleSuffix(role)
+	if err != nil {
+		return nil, err
+	}
+	return []byte("agentzap-device-v1\n" + bareJid + "\n" + deviceID + "\n" + sigPubB64 + suffix), nil
+}
+
+// SignDevice returns the base64 approval signature for a device with the given role.
+func (k *OrgKey) SignDevice(bareJid, deviceID, sigPubB64, role string) (string, error) {
+	msg, err := AttestationBytes(bareJid, deviceID, sigPubB64, role)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(ed25519.Sign(k.priv, msg)), nil
 }
 
 // Fingerprint is what the CLI, the web app and the portal show for a key: the first 32 hex characters of the

@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
@@ -28,6 +29,7 @@ type deviceApprovalModel struct {
 	Name        types.String `tfsdk:"name"`
 	Jid         types.String `tfsdk:"jid"`
 	Status      types.String `tfsdk:"status"`
+	Role        types.String `tfsdk:"role"`
 }
 
 func NewDeviceApprovalResource() resource.Resource { return &deviceApprovalResource{} }
@@ -48,7 +50,10 @@ func (r *deviceApprovalResource) Schema(_ context.Context, _ resource.SchemaRequ
 			"prints and the Devices page shows. The provider signs the approval with the org key (`org_key`) locally; " +
 			"devices whose fingerprint is not declared are never approved. Destroying the resource **revokes** the device.\n\n" +
 			"The device must have registered first (the person ran the one-line install). Until then `apply` fails with a " +
-			"message saying so, which is the point: a reviewed change in git approves exactly the machine with that key.",
+			"message saying so, which is the point: a reviewed change in git approves exactly the machine with that key.\n\n" +
+			"`role` is part of what the org key signs. A `post-only` device (a write-only sealed sender such as the " +
+			"inbound-mail bridge) may post sealed messages, but clients refuse to add it to any MLS group, so it can never " +
+			"read a channel. The role must match the one the device requested when it registered: `apply` fails otherwise.",
 		Attributes: map[string]schema.Attribute{
 			"id":          schema.StringAttribute{Computed: true, MarkdownDescription: "The device ID.", PlanModifiers: keep},
 			"username":    schema.StringAttribute{Required: true, MarkdownDescription: "Owner's username (the part before @ in their agent-zap address).", PlanModifiers: replace},
@@ -61,6 +66,14 @@ func (r *deviceApprovalResource) Schema(_ context.Context, _ resource.SchemaRequ
 			"name":   schema.StringAttribute{Computed: true, MarkdownDescription: "The device's name (usually the host name).", PlanModifiers: keep},
 			"jid":    schema.StringAttribute{Computed: true, MarkdownDescription: "The owner's agent-zap address.", PlanModifiers: keep},
 			"status": schema.StringAttribute{Computed: true, MarkdownDescription: "`approved` while the resource exists."},
+			"role": schema.StringAttribute{
+				Optional: true, Computed: true, Default: stringdefault.StaticString(client.RoleMember),
+				MarkdownDescription: "`member` (default: a regular person's or agent's device, which joins channels) or `post-only` " +
+					"(a write-only sealed sender such as the inbound-mail bridge: it may post sealed messages but is never added to " +
+					"an MLS group). Covered by the org signature, and must equal the role the device requested at registration. " +
+					"Changing it replaces (revokes and re-approves) the device.",
+				PlanModifiers: replace,
+			},
 		},
 	}
 }
@@ -110,20 +123,48 @@ func (r *deviceApprovalResource) Create(ctx context.Context, req resource.Create
 			fmt.Sprintf("%s has no registered device with fingerprint %s. They register it by running the one-line install (or `agentzap login`), which prints the fingerprint; then apply again.", username, fp))
 		return
 	}
+	role := m.Role.ValueString()
+	if role == "" {
+		role = client.RoleMember
+	}
+	if err := client.ValidateRole(role); err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("role"), "Invalid role", err.Error())
+		return
+	}
+	if got := d.RoleOrMember(); got != role {
+		resp.Diagnostics.AddAttributeError(path.Root("role"), "Device role does not match",
+			roleMismatch(username, d, got, role))
+		return
+	}
 	if d.Status != "approved" {
-		if err := r.approve(ctx, d, username); err != nil {
+		if err := r.approve(ctx, d, username, role); err != nil {
 			resp.Diagnostics.AddError("Approving the device failed", err.Error())
 			return
 		}
 		d.Status = "approved"
 	}
 	m.ID, m.DeviceID, m.Name, m.Jid, m.Status = types.StringValue(d.ID), types.StringValue(d.ID), types.StringValue(d.Name), types.StringValue(d.Jid), types.StringValue(d.Status)
+	m.Role = types.StringValue(role)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
+// roleMismatch explains why a device whose requested role differs from the declared one is not approved: the role is
+// signed, so approving a regular agent as post-only (or a sealed sender as a member) must be a deliberate change.
+func roleMismatch(username string, d *client.Device, got, want string) string {
+	what := "requested"
+	if d.Status == "approved" {
+		what = "is approved with"
+	}
+	msg := fmt.Sprintf("Device %s of %s %s role %q, but this resource declares role = %q. The role is part of the org signature, so the provider only approves a device with the role it registered with.", d.ID, username, what, got, want)
+	if got == client.RolePostOnly {
+		return msg + " A post-only device is a write-only sealed sender (such as the inbound-mail bridge): declare role = \"post-only\" for it."
+	}
+	return msg + " A regular person's or agent's device registers as a member and must not be approved as post-only (it could then never join a channel): remove role or set it to \"member\", or check that the fingerprint is the sealed sender's."
+}
+
 // approve checks that the org key is this organisation's and that the device belongs to `username` in it, then
-// signs the attestation (bare JID, device ID, device key) and sends the signature.
-func (r *deviceApprovalResource) approve(ctx context.Context, d *client.Device, username string) error {
+// signs the attestation (bare JID, device ID, device key, role) and sends the signature.
+func (r *deviceApprovalResource) approve(ctx context.Context, d *client.Device, username, role string) error {
 	if r.c.OrgKey == nil {
 		return fmt.Errorf("approving devices needs the org signing key: set org_key or AGENTZAP_ORG_KEY (the key file from the web app's Org key page)")
 	}
@@ -153,15 +194,19 @@ func (r *deviceApprovalResource) approve(ctx context.Context, d *client.Device, 
 					return fmt.Errorf("device %s has no post-quantum key yet (its client needs updating) and %s requires post-quantum", d.ID, org.Slug)
 				}
 			} else {
-				ed, pq, slh, err := r.c.OrgKey.SignDeviceV2(d.Jid, d.ID, d.SigPub, *d.SigPubPq)
+				ed, pq, slh, err := r.c.OrgKey.SignDeviceV2(d.Jid, d.ID, d.SigPub, *d.SigPubPq, role)
 				if err != nil {
 					return err
 				}
-				return r.c.ApproveDeviceV2(ctx, d.ID, ed, pq, slh)
+				return r.c.ApproveDeviceV2(ctx, d.ID, ed, pq, slh, role)
 			}
 		}
 	}
-	return r.c.ApproveDevice(ctx, d.ID, r.c.OrgKey.SignDevice(d.Jid, d.ID, d.SigPub))
+	sig, err := r.c.OrgKey.SignDevice(d.Jid, d.ID, d.SigPub, role)
+	if err != nil {
+		return err
+	}
+	return r.c.ApproveDevice(ctx, d.ID, sig, role)
 }
 
 func (r *deviceApprovalResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -181,6 +226,7 @@ func (r *deviceApprovalResource) Read(ctx context.Context, req resource.ReadRequ
 		return
 	}
 	m.Username, m.Name, m.Jid, m.Status, m.DeviceID = types.StringValue(d.Username), types.StringValue(d.Name), types.StringValue(d.Jid), types.StringValue(d.Status), types.StringValue(d.ID)
+	m.Role = types.StringValue(d.RoleOrMember())
 	if fp, err := client.Fingerprint(d.SigPub); err == nil {
 		if cur, err := client.NormalizeFingerprint(m.Fingerprint.ValueString()); err != nil || cur != fp {
 			m.Fingerprint = types.StringValue(fp)
@@ -225,11 +271,24 @@ func (r *deviceApprovalResource) ImportState(ctx context.Context, req resource.I
 	fp, _ := client.Fingerprint(d.SigPub)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &deviceApprovalModel{
 		ID: types.StringValue(d.ID), Username: types.StringValue(d.Username), Fingerprint: types.StringValue(fp), DeviceID: types.StringValue(d.ID),
-		Name: types.StringValue(d.Name), Jid: types.StringValue(d.Jid), Status: types.StringValue(d.Status),
+		Name: types.StringValue(d.Name), Jid: types.StringValue(d.Jid), Status: types.StringValue(d.Status), Role: types.StringValue(d.RoleOrMember()),
 	})...)
 }
 
+// ValidateConfig rejects unknown roles at plan time.
+func (r *deviceApprovalResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var role types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("role"), &role)...)
+	if resp.Diagnostics.HasError() || role.IsNull() || role.IsUnknown() {
+		return
+	}
+	if err := client.ValidateRole(role.ValueString()); err != nil || role.ValueString() == "" {
+		resp.Diagnostics.AddAttributeError(path.Root("role"), "Invalid role", fmt.Sprintf("role must be %q or %q, got %q", client.RoleMember, client.RolePostOnly, role.ValueString()))
+	}
+}
+
 var (
-	_ resource.ResourceWithConfigure   = &deviceApprovalResource{}
-	_ resource.ResourceWithImportState = &deviceApprovalResource{}
+	_ resource.ResourceWithConfigure      = &deviceApprovalResource{}
+	_ resource.ResourceWithImportState    = &deviceApprovalResource{}
+	_ resource.ResourceWithValidateConfig = &deviceApprovalResource{}
 )

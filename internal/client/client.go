@@ -313,6 +313,17 @@ type Device struct {
 	// the device's ML-DSA-87 key (post-quantum groups) and its attestation: "v1", "v2" or null
 	SigPubPq    *string `json:"sigPubPq"`
 	Attestation *string `json:"attestation"`
+	// "member" or "post-only" (empty means member): for a pending device the role it requested at registration,
+	// for an approved one the attested role
+	Role string `json:"role"`
+}
+
+// RoleOrMember is the device's role, "member" when the portal sends none.
+func (d *Device) RoleOrMember() string {
+	if d.Role == "" {
+		return RoleMember
+	}
+	return d.Role
 }
 
 func (c *Client) Devices(ctx context.Context, status string) ([]Device, error) {
@@ -340,13 +351,22 @@ func (c *Client) Device(ctx context.Context, id string) (*Device, error) {
 	return nil, nil
 }
 
-func (c *Client) ApproveDevice(ctx context.Context, id, orgSig string) error {
-	return c.do(ctx, "POST", "/devices/"+esc(id)+"/approve", map[string]any{"orgSig": orgSig}, nil)
+// ApproveDevice sends a v1 approval; role is the role the signature covers (sent only when not member).
+func (c *Client) ApproveDevice(ctx context.Context, id, orgSig, role string) error {
+	return c.do(ctx, "POST", "/devices/"+esc(id)+"/approve", withRole(map[string]any{"orgSig": orgSig}, role), nil)
 }
 
-// ApproveDeviceV2 sends a hybrid (post-quantum) approval: Ed25519 + ML-DSA-65 + SLH-DSA signatures.
-func (c *Client) ApproveDeviceV2(ctx context.Context, id, orgSig, orgSigPq, orgSigSlh string) error {
-	return c.do(ctx, "POST", "/devices/"+esc(id)+"/approve", map[string]any{"orgSig": orgSig, "orgSigPq": orgSigPq, "orgSigSlh": orgSigSlh}, nil)
+// ApproveDeviceV2 sends a hybrid (post-quantum) approval: Ed25519 + ML-DSA-65 + SLH-DSA signatures over the bytes
+// for role (sent only when not member).
+func (c *Client) ApproveDeviceV2(ctx context.Context, id, orgSig, orgSigPq, orgSigSlh, role string) error {
+	return c.do(ctx, "POST", "/devices/"+esc(id)+"/approve", withRole(map[string]any{"orgSig": orgSig, "orgSigPq": orgSigPq, "orgSigSlh": orgSigSlh}, role), nil)
+}
+
+func withRole(body map[string]any, role string) map[string]any {
+	if role != "" && role != RoleMember {
+		body["role"] = role
+	}
+	return body
 }
 
 func (c *Client) RevokeDevice(ctx context.Context, id string) error {

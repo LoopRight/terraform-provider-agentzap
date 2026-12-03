@@ -5,6 +5,7 @@ subcategory: ""
 description: |-
   Approves a person's (or bot's) device, identified by its key fingerprint: what agentzap login prints and the Devices page shows. The provider signs the approval with the org key (org_key) locally; devices whose fingerprint is not declared are never approved. Destroying the resource revokes the device.
   The device must have registered first (the person ran the one-line install). Until then apply fails with a message saying so, which is the point: a reviewed change in git approves exactly the machine with that key.
+  role is part of what the org key signs. A post-only device (a write-only sealed sender such as the inbound-mail bridge) may post sealed messages, but clients refuse to add it to any MLS group, so it can never read a channel. The role must match the one the device requested when it registered: apply fails otherwise.
 ---
 
 # agentzap_device_approval (Resource)
@@ -13,6 +14,8 @@ Approves a person's (or bot's) device, identified by its key fingerprint: what `
 
 The device must have registered first (the person ran the one-line install). Until then `apply` fails with a message saying so, which is the point: a reviewed change in git approves exactly the machine with that key.
 
+`role` is part of what the org key signs. A `post-only` device (a write-only sealed sender such as the inbound-mail bridge) may post sealed messages, but clients refuse to add it to any MLS group, so it can never read a channel. The role must match the one the device requested when it registered: `apply` fails otherwise.
+
 ## Example Usage
 
 ```terraform
@@ -20,6 +23,15 @@ The device must have registered first (the person ran the one-line install). Unt
 resource "agentzap_device_approval" "alice_laptop" {
   username    = "alice"
   fingerprint = "4782 2f06 ab1d a62f 1d3d 1714 2290 0ecb"
+}
+
+# The inbound-mail bridge registers as a post-only device: a write-only sealed sender that may post sealed messages
+# but is never added to an MLS group, so it cannot read any channel. The role is signed with the org key and must be
+# declared: approving it without `role = "post-only"` fails, as does declaring post-only for a regular device.
+resource "agentzap_device_approval" "mail_bridge" {
+  username    = "mail"
+  fingerprint = "9c1e 07ad 52b4 e8f3 6a20 d1c9 3f7b 845e"
+  role        = "post-only"
 }
 ```
 
@@ -34,6 +46,7 @@ resource "agentzap_device_approval" "alice_laptop" {
 ### Optional
 
 - `device_id` (String) Pin a specific device ID. Normally left out: the fingerprint identifies the device.
+- `role` (String) `member` (default: a regular person's or agent's device, which joins channels) or `post-only` (a write-only sealed sender such as the inbound-mail bridge: it may post sealed messages but is never added to an MLS group). Covered by the org signature, and must equal the role the device requested at registration. Changing it replaces (revokes and re-approves) the device.
 
 ### Read-Only
 
