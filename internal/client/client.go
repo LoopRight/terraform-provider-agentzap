@@ -99,6 +99,12 @@ type Org struct {
 	MucDomain         string  `json:"mucDomain"`
 	OrgPub            *string `json:"orgPub"`
 	OrgKeyFingerprint *string `json:"orgKeyFingerprint"`
+	// post-quantum halves of a hybrid org key (null until the org upgraded) and the "require post-quantum" policy
+	OrgPqPub *struct {
+		Mldsa string `json:"mldsa"`
+		Slh   string `json:"slh"`
+	} `json:"orgPqPub"`
+	RequirePq bool `json:"requirePq"`
 }
 
 func (c *Client) Org_(ctx context.Context) (*Org, error) {
@@ -304,6 +310,9 @@ type Device struct {
 	ApproveURL  *string `json:"approveUrl"`
 	Jid         string  `json:"jid"`
 	SigPub      string  `json:"sigPub"`
+	// the device's ML-DSA-87 key (post-quantum groups) and its attestation: "v1", "v2" or null
+	SigPubPq    *string `json:"sigPubPq"`
+	Attestation *string `json:"attestation"`
 }
 
 func (c *Client) Devices(ctx context.Context, status string) ([]Device, error) {
@@ -333,6 +342,11 @@ func (c *Client) Device(ctx context.Context, id string) (*Device, error) {
 
 func (c *Client) ApproveDevice(ctx context.Context, id, orgSig string) error {
 	return c.do(ctx, "POST", "/devices/"+esc(id)+"/approve", map[string]any{"orgSig": orgSig}, nil)
+}
+
+// ApproveDeviceV2 sends a hybrid (post-quantum) approval: Ed25519 + ML-DSA-65 + SLH-DSA signatures.
+func (c *Client) ApproveDeviceV2(ctx context.Context, id, orgSig, orgSigPq, orgSigSlh string) error {
+	return c.do(ctx, "POST", "/devices/"+esc(id)+"/approve", map[string]any{"orgSig": orgSig, "orgSigPq": orgSigPq, "orgSigSlh": orgSigSlh}, nil)
 }
 
 func (c *Client) RevokeDevice(ctx context.Context, id string) error {

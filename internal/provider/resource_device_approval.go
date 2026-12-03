@@ -138,6 +138,29 @@ func (r *deviceApprovalResource) approve(ctx context.Context, d *client.Device, 
 	if d.Jid != username+"@"+org.Domain {
 		return fmt.Errorf("device %s is registered to %s, not %s@%s", d.ID, d.Jid, username, org.Domain)
 	}
+	// hybrid (post-quantum) org: approve with all three signatures when the device has its ML-DSA-87 key
+	if org.OrgPqPub != nil {
+		if !r.c.OrgKey.HasPq() {
+			if org.RequirePq {
+				return fmt.Errorf("%s requires post-quantum approvals: configure the upgraded org key file (with its post-quantum part)", org.Slug)
+			}
+		} else {
+			if m, s := r.c.OrgKey.PqPublicB64(); m != org.OrgPqPub.Mldsa || s != org.OrgPqPub.Slh {
+				return fmt.Errorf("the configured org key's post-quantum part is not %s's current one (%s)", org.Slug, strPtr(org.OrgKeyFingerprint))
+			}
+			if d.SigPubPq == nil || *d.SigPubPq == "" {
+				if org.RequirePq {
+					return fmt.Errorf("device %s has no post-quantum key yet (its client needs updating) and %s requires post-quantum", d.ID, org.Slug)
+				}
+			} else {
+				ed, pq, slh, err := r.c.OrgKey.SignDeviceV2(d.Jid, d.ID, d.SigPub, *d.SigPubPq)
+				if err != nil {
+					return err
+				}
+				return r.c.ApproveDeviceV2(ctx, d.ID, ed, pq, slh)
+			}
+		}
+	}
 	return r.c.ApproveDevice(ctx, d.ID, r.c.OrgKey.SignDevice(d.Jid, d.ID, d.SigPub))
 }
 

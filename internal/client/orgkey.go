@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -10,12 +11,101 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+	"github.com/cloudflare/circl/sign/slhdsa"
 )
 
-// OrgKey is the organisation's Ed25519 signing key. Device approvals are signatures by it over the device's
-// attestation bytes; the portal only verifies them against the public half.
+// OrgKey is the organisation's signing key. Device approvals are signatures by it over the device's attestation
+// bytes; the portal only verifies them against the public half. An upgraded (hybrid, post-quantum) key also has an
+// ML-DSA-65 and an SLH-DSA-SHA2-128s half: v2 approvals carry all three signatures (docs/post-quantum.md).
 type OrgKey struct {
 	priv ed25519.PrivateKey
+	pq   *orgPqKey
+}
+
+type orgPqKey struct {
+	mldsa *mldsa65.PrivateKey
+	slh   *slhdsa.PrivateKey
+}
+
+// PQ_CONTEXT is the FIPS 204/205 context of org attestations (packages/crypto PQ_ATTESTATION_CONTEXT).
+var pqContext = []byte("agentzap-device-attestation")
+
+func parsePq(mldsaSeedB64, slhPrivB64 string) (*orgPqKey, error) {
+	seed, err := base64.StdEncoding.DecodeString(mldsaSeedB64)
+	if err != nil || len(seed) != mldsa65.SeedSize {
+		return nil, errors.New("org key: the ML-DSA-65 seed is not 32 bytes of base64")
+	}
+	var s [mldsa65.SeedSize]byte
+	copy(s[:], seed)
+	_, mk := mldsa65.NewKeyFromSeed(&s)
+	raw, err := base64.StdEncoding.DecodeString(slhPrivB64)
+	if err != nil {
+		return nil, errors.New("org key: the SLH-DSA key is not base64")
+	}
+	sk := slhdsa.PrivateKey{ID: slhdsa.SHA2_128s}
+	if err := sk.UnmarshalBinary(raw); err != nil {
+		return nil, fmt.Errorf("org key: SLH-DSA-SHA2-128s secret key: %w", err)
+	}
+	return &orgPqKey{mldsa: mk, slh: &sk}, nil
+}
+
+// HasPq reports whether the key has its post-quantum halves.
+func (k *OrgKey) HasPq() bool { return k.pq != nil }
+
+// PqPublicB64 returns the post-quantum public halves (ML-DSA-65, SLH-DSA) as the portal stores them.
+func (k *OrgKey) PqPublicB64() (mldsa, slh string) {
+	if k.pq == nil {
+		return "", ""
+	}
+	pub := k.pq.slh.PublicKey()
+	slhPub, _ := pub.MarshalBinary()
+	return base64.StdEncoding.EncodeToString(k.pq.mldsa.Public().(*mldsa65.PublicKey).Bytes()), base64.StdEncoding.EncodeToString(slhPub)
+}
+
+// AttestationBytesV2 is what all three halves of a hybrid org key sign (packages/protocol/src/attestation.ts).
+func AttestationBytesV2(bareJid, deviceID, sigPubB64, sigPubPqB64 string) []byte {
+	return []byte("agentzap-device-v2\n" + bareJid + "\n" + deviceID + "\n" + sigPubB64 + "\n" + sigPubPqB64)
+}
+
+// SignDeviceV2 returns the three base64 signatures (Ed25519, ML-DSA-65, SLH-DSA) of a v2 approval. SLH-DSA takes
+// about a second.
+func (k *OrgKey) SignDeviceV2(bareJid, deviceID, sigPubB64, sigPubPqB64 string) (orgSig, orgSigPq, orgSigSlh string, err error) {
+	if k.pq == nil {
+		return "", "", "", errors.New("the org key has no post-quantum halves: use the upgraded key file")
+	}
+	msg := AttestationBytesV2(bareJid, deviceID, sigPubB64, sigPubPqB64)
+	pqSig := make([]byte, mldsa65.SignatureSize)
+	if err := mldsa65.SignTo(k.pq.mldsa, msg, pqContext, true, pqSig); err != nil {
+		return "", "", "", err
+	}
+	slhSig, err := slhdsa.SignRandomized(k.pq.slh, rand.Reader, slhdsa.NewMessage(msg), pqContext)
+	if err != nil {
+		return "", "", "", err
+	}
+	enc := base64.StdEncoding.EncodeToString
+	return enc(ed25519.Sign(k.priv, msg)), enc(pqSig), enc(slhSig), nil
+}
+
+// FingerprintV2 covers all three halves of a hybrid org key (packages/protocol keyFingerprintV2).
+func FingerprintV2(pubB64, mldsaB64, slhB64 string) (string, error) {
+	h := sha256.New()
+	h.Write([]byte("agentzap-orgkey-v2"))
+	h.Write([]byte{0})
+	for _, s := range []string{pubB64, mldsaB64, slhB64} {
+		raw, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			return "", err
+		}
+		h.Write(raw)
+	}
+	x := hex.EncodeToString(h.Sum(nil))[:32]
+	parts := make([]string, 0, 8)
+	for i := 0; i < len(x); i += 4 {
+		parts = append(parts, x[i:i+4])
+	}
+	return strings.Join(parts, " "), nil
 }
 
 // pkcs8Prefix wraps a raw 32-byte Ed25519 seed as PKCS#8 (RFC 8410), as the web app's key file stores it.
@@ -35,6 +125,16 @@ func ParseOrgKey(s string) (*OrgKey, error) {
 			Pkcs8 string `json:"pkcs8"`
 			Priv  string `json:"priv"`
 			Pub   string `json:"pub"`
+			// the web app's upgraded key file
+			Pq *struct {
+				MldsaSeed string `json:"mldsaSeed"`
+				MldsaPub  string `json:"mldsaPub"`
+				SlhPriv   string `json:"slhPriv"`
+				SlhPub    string `json:"slhPub"`
+			} `json:"pq"`
+			// the dev tool's upgraded key file
+			MldsaSeed string `json:"mldsaSeed"`
+			SlhPriv   string `json:"slhPriv"`
 		}
 		if err := json.Unmarshal([]byte(s), &f); err != nil {
 			return nil, fmt.Errorf("org key: not a key file: %w", err)
@@ -53,6 +153,19 @@ func ParseOrgKey(s string) (*OrgKey, error) {
 		}
 		if f.Pub != "" && f.Pub != k.PublicKeyB64() {
 			return nil, errors.New("org key: the key file's public key does not match its private key")
+		}
+		switch {
+		case f.Pq != nil:
+			if k.pq, err = parsePq(f.Pq.MldsaSeed, f.Pq.SlhPriv); err != nil {
+				return nil, err
+			}
+			if m, sl := k.PqPublicB64(); (f.Pq.MldsaPub != "" && m != f.Pq.MldsaPub) || (f.Pq.SlhPub != "" && sl != f.Pq.SlhPub) {
+				return nil, errors.New("org key: the key file's post-quantum public keys do not match its private keys")
+			}
+		case f.MldsaSeed != "" && f.SlhPriv != "":
+			if k.pq, err = parsePq(f.MldsaSeed, f.SlhPriv); err != nil {
+				return nil, err
+			}
 		}
 		return k, nil
 	}
