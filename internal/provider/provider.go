@@ -110,6 +110,7 @@ func (p *agentzapProvider) Resources(context.Context) []func() resource.Resource
 		NewChannelMemberResource,
 		NewChannelRepoResource,
 		NewOrgSettingsResource,
+		NewInboundEmailResource,
 	}
 }
 
