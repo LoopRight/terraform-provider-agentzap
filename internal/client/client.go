@@ -352,3 +352,21 @@ func (c *Client) ApproveDeviceV2(ctx context.Context, id, orgSig, orgSigPq, orgS
 func (c *Client) RevokeDevice(ctx context.Context, id string) error {
 	return c.do(ctx, "POST", "/devices/"+esc(id)+"/revoke", map[string]any{}, nil)
 }
+
+// Retention is the organisation's message retention: days the server keeps the encrypted archive (nil: forever).
+type Retention struct {
+	MessageRetentionDays *int64 `json:"messageRetentionDays"`
+	LocalRetention       bool   `json:"localRetention"`
+	Enforced             bool   `json:"enforced"`
+}
+
+func (c *Client) Retention(ctx context.Context) (*Retention, error) {
+	var r Retention
+	return &r, c.do(ctx, "GET", "/retention", nil, &r)
+}
+
+// SetRetention sets both values; days nil keeps the archive forever.
+func (c *Client) SetRetention(ctx context.Context, days *int64, local bool) (*Retention, error) {
+	var r Retention
+	return &r, c.do(ctx, "PATCH", "/retention", map[string]any{"messageRetentionDays": days, "localRetention": local}, &r)
+}

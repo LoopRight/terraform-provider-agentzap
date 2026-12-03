@@ -269,6 +269,49 @@ resource "agentzap_member" "m" {
 	})
 }
 
+func TestAccOrgSettingsRetention(t *testing.T) {
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("TF_ACC not set")
+	}
+	preCheck(t)
+	ctx := context.Background()
+	c := testClient(t)
+	cfg := func(body string) string { return header + "resource \"agentzap_org_settings\" \"this\" {\n" + body + "\n}" }
+	want := func(days *int64, local bool) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			r, err := c.Retention(ctx)
+			if err != nil {
+				return err
+			}
+			if (days == nil) != (r.MessageRetentionDays == nil) || (days != nil && *days != *r.MessageRetentionDays) || r.LocalRetention != local {
+				return fmt.Errorf("server has days %v local %v, want days %v local %v", r.MessageRetentionDays, r.LocalRetention, days, local)
+			}
+			return nil
+		}
+	}
+	d30, d90 := int64(30), int64(90)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		// destroying the settings restores the defaults
+		CheckDestroy: func(s *terraform.State) error { return want(&d90, false)(s) },
+		Steps: []resource.TestStep{
+			{
+				Config: cfg("  message_retention_days = 30\n  local_retention = true"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("agentzap_org_settings.this", "message_retention_days", "30"),
+					resource.TestCheckResourceAttr("agentzap_org_settings.this", "keep_messages_forever", "false"),
+					want(&d30, true),
+				),
+			},
+			{Config: cfg("  message_retention_days = 30\n  local_retention = true"), PlanOnly: true},
+			{Config: cfg("  keep_messages_forever = true"), Check: want(nil, false)},
+			{Config: cfg("  message_retention_days = 5"), ExpectError: regexp.MustCompile(`between 7 and 3650`)},
+			{Config: cfg("  message_retention_days = 30"), Check: want(&d30, false)},
+			{ResourceName: "agentzap_org_settings.this", ImportState: true, ImportStateId: "org", ImportStateVerify: true, Config: cfg("  message_retention_days = 30")},
+		},
+	})
+}
+
 func TestAccOrgAsCode(t *testing.T) {
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("TF_ACC not set")
