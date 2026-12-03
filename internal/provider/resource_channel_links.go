@@ -14,7 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/LoopRight/agent-zap/terraform-provider-agentzap/internal/client"
+	"github.com/LoopRight/terraform-provider-agentzap/internal/client"
 )
 
 // agentzap_channel_member and agentzap_channel_repo: one link between a channel and a member / a repository.

@@ -11,7 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/LoopRight/agent-zap/terraform-provider-agentzap/internal/client"
+	"github.com/LoopRight/terraform-provider-agentzap/internal/client"
 )
 
 // agentzap_member: a person in the organisation, by e-mail. Creating it sends the invitation (Keycloak e-mails

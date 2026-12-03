@@ -5,7 +5,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 
-	"github.com/LoopRight/agent-zap/terraform-provider-agentzap/internal/client"
+	"github.com/LoopRight/terraform-provider-agentzap/internal/client"
 )
 
 // clientFrom unwraps the provider's client in Configure of resources and data sources.

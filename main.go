@@ -9,7 +9,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 
-	"github.com/LoopRight/agent-zap/terraform-provider-agentzap/internal/provider"
+	"github.com/LoopRight/terraform-provider-agentzap/internal/provider"
 )
 
 // set by goreleaser

@@ -3,6 +3,12 @@
 Manage an agent-zap organisation from git: channels, repository routing, members, bots and **device approvals**.
 Full example: [`examples/org-as-code/main.tf`](examples/org-as-code/main.tf). Reference: [`docs/`](docs/).
 
+Published as `loopright/agentzap` on the OpenTofu and Terraform registries from
+[LoopRight/terraform-provider-agentzap](https://github.com/LoopRight/terraform-provider-agentzap), a mirror of
+`terraform-provider-agentzap/` in [LoopRight/agent-zap](https://github.com/LoopRight/agent-zap), where the code is
+developed together with the portal API. Release: tag `terraform-provider/vX.Y.Z` in agent-zap; the mirror pushes `vX.Y.Z`
+and the public repository builds and signs the release.
+
 ```hcl
 terraform {
   required_providers {
