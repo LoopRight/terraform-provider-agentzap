@@ -3,7 +3,6 @@ package provider
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -15,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
+	"github.com/cloudflare/circl/sign/slhdsa"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -58,8 +59,8 @@ func suffix() string { return fmt.Sprintf("%d", time.Now().UnixNano()%1_000_000)
 // registerDevice registers a device for a bot with its password, the way `agentzap login --bot` does, and returns
 // its ID and key fingerprint.
 func registerDevice(t *testing.T, org, username, password, name string) (string, string) {
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	sigPub := base64.StdEncoding.EncodeToString(pub)
+	pub, _, _ := mldsa87.GenerateKey(rand.Reader)
+	sigPub := base64.StdEncoding.EncodeToString(pub.Bytes())
 	body, _ := json.Marshal(map[string]string{"org": org, "username": username, "password": password, "name": name, "sigPub": sigPub})
 	res, err := http.Post(strings.TrimRight(os.Getenv("AGENTZAP_PORTAL"), "/")+"/api/v1/devices", "application/json", bytes.NewReader(body))
 	if err != nil {
@@ -210,8 +211,16 @@ func TestAccDeviceApprovalNeedsTheRightOrgKey(t *testing.T) {
 	}
 	id, fp := registerDevice(t, org.Slug, bot, b.Password, "box")
 	t.Cleanup(func() { _ = c.RemoveMember(ctx, bot) })
-	wrong := make([]byte, 32)
-	_, _ = rand.Read(wrong)
+	// a well-formed org key file with fresh keys: not the organisation's
+	var seed [mldsa87.SeedSize]byte
+	_, _ = rand.Read(seed[:])
+	_, slhPriv, err := slhdsa.GenerateKey(rand.Reader, slhdsa.SHA2_256s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slhRaw, _ := slhPriv.MarshalBinary()
+	wrong, _ := json.Marshal(map[string]any{"type": "agentzap-org-key", "v": 3, "org": org.Slug,
+		"mldsaSeed": base64.StdEncoding.EncodeToString(seed[:]), "slhPriv": base64.StdEncoding.EncodeToString(slhRaw)})
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories,
 		Steps: []resource.TestStep{{
@@ -220,7 +229,7 @@ provider "agentzap" { org_key = %q }
 resource "agentzap_device_approval" "x" {
   username    = %q
   fingerprint = %q
-}`, base64.StdEncoding.EncodeToString(wrong), bot, fp),
+}`, string(wrong), bot, fp),
 			ExpectError: regexp.MustCompile(`is not .*current org key`),
 		}},
 	})

@@ -93,18 +93,19 @@ func esc(s string) string { return url.PathEscape(s) }
 // ---- organisation ----
 
 type Org struct {
-	Slug              string  `json:"slug"`
-	Name              string  `json:"name"`
-	Domain            string  `json:"domain"`
-	MucDomain         string  `json:"mucDomain"`
-	OrgPub            *string `json:"orgPub"`
+	Slug      string `json:"slug"`
+	Name      string `json:"name"`
+	Domain    string `json:"domain"`
+	MucDomain string `json:"mucDomain"`
+	// the org public key (both halves, base64); nil until an admin created it
+	OrgPub            *OrgPub `json:"orgPub"`
 	OrgKeyFingerprint *string `json:"orgKeyFingerprint"`
-	// post-quantum halves of a hybrid org key (null until the org upgraded) and the "require post-quantum" policy
-	OrgPqPub *struct {
-		Mldsa string `json:"mldsa"`
-		Slh   string `json:"slh"`
-	} `json:"orgPqPub"`
-	RequirePq bool `json:"requirePq"`
+}
+
+// OrgPub is the org's public key as the portal has it (packages/protocol OrgPub).
+type OrgPub struct {
+	Mldsa string `json:"mldsa"`
+	Slh   string `json:"slh"`
 }
 
 func (c *Client) Org_(ctx context.Context) (*Org, error) {
@@ -309,10 +310,8 @@ type Device struct {
 	LastSeenAt  *string `json:"lastSeenAt"`
 	ApproveURL  *string `json:"approveUrl"`
 	Jid         string  `json:"jid"`
-	SigPub      string  `json:"sigPub"`
-	// the device's ML-DSA-87 key (post-quantum groups) and its attestation: "v1", "v2" or null
-	SigPubPq    *string `json:"sigPubPq"`
-	Attestation *string `json:"attestation"`
+	// the device's base64 ML-DSA-87 signature key: what an approval signature covers
+	SigPub string `json:"sigPub"`
 	// "member" or "post-only" (empty means member): for a pending device the role it requested at registration,
 	// for an approved one the attested role
 	Role string `json:"role"`
@@ -351,15 +350,10 @@ func (c *Client) Device(ctx context.Context, id string) (*Device, error) {
 	return nil, nil
 }
 
-// ApproveDevice sends a v1 approval; role is the role the signature covers (sent only when not member).
-func (c *Client) ApproveDevice(ctx context.Context, id, orgSig, role string) error {
-	return c.do(ctx, "POST", "/devices/"+esc(id)+"/approve", withRole(map[string]any{"orgSig": orgSig}, role), nil)
-}
-
-// ApproveDeviceV2 sends a hybrid (post-quantum) approval: Ed25519 + ML-DSA-65 + SLH-DSA signatures over the bytes
-// for role (sent only when not member).
-func (c *Client) ApproveDeviceV2(ctx context.Context, id, orgSig, orgSigPq, orgSigSlh, role string) error {
-	return c.do(ctx, "POST", "/devices/"+esc(id)+"/approve", withRole(map[string]any{"orgSig": orgSig, "orgSigPq": orgSigPq, "orgSigSlh": orgSigSlh}, role), nil)
+// ApproveDevice sends an approval: orgSig (ML-DSA-87) and orgSigSlh (SLH-DSA-SHA2-256s) over the attestation bytes
+// for role; role is sent only when not member.
+func (c *Client) ApproveDevice(ctx context.Context, id, orgSig, orgSigSlh, role string) error {
+	return c.do(ctx, "POST", "/devices/"+esc(id)+"/approve", withRole(map[string]any{"orgSig": orgSig, "orgSigSlh": orgSigSlh}, role), nil)
 }
 
 func withRole(body map[string]any, role string) map[string]any {

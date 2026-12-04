@@ -59,7 +59,8 @@ func (p *agentzapProvider) Schema(_ context.Context, _ provider.SchemaRequest, r
 				Optional:  true,
 				Sensitive: true,
 				MarkdownDescription: "The org signing key, needed only by `agentzap_device_approval`: the key file the " +
-					"web app's Org key page downloads (its JSON content), or the base64 private key. Or `AGENTZAP_ORG_KEY`. " +
+					"web app's Org key page downloads (its JSON content: an ML-DSA-87 and an SLH-DSA-SHA2-256s private key). " +
+					"Or `AGENTZAP_ORG_KEY`. Key files from before the post-quantum-only release are refused. " +
 					"Keep it in a secret store, never in git.",
 			},
 		},

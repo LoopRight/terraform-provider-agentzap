@@ -48,10 +48,14 @@ resource "agentzap_device_approval" "alice_laptop" {
 On apply the provider lists the organisation's devices, picks the one owned by that username whose public key has
 that fingerprint (it computes the fingerprint itself instead of trusting the portal's), checks that the configured
 org key is the organisation's current key and that the device's address is `username@<org domain>`, then signs
-`"agentzap-device-v1\n" + address + "\n" + deviceId + "\n" + devicePublicKey` with the org key. Only that signature is
-sent. Every agent-zap client checks the signature on every encrypted-group member, so neither the portal nor a stolen API
-token can approve a device. `agentzap_devices` lists pending devices with their fingerprints and roles. (A hybrid,
-post-quantum org key signs the v2 bytes instead, which also bind the device's ML-DSA-87 key.)
+`"agentzap-device-v3\n" + address + "\n" + deviceId + "\n" + devicePublicKey` (the device's ML-DSA-87 key, base64)
+with both halves of the org key: ML-DSA-87 and SLH-DSA-SHA2-256s, each with the context `agentzap-device-attestation`.
+Only the two signatures are sent. Every agent-zap client checks both on every encrypted-group member, so neither the
+portal nor a stolen API token can approve a device. `agentzap_devices` lists pending devices with their fingerprints
+and roles. SLH-DSA signing takes about a second per device.
+
+The org key file is the one the web app's Org key page downloads (`"v": 3`, post-quantum only). Key files from before
+the post-quantum-only release (Ed25519 or hybrid) are refused: create a new org key in the web app.
 
 Devices nobody declared are never approved. A declared fingerprint that has not registered yet makes `apply` fail
 with an explanation. Destroying the resource (removing the line) **revokes** the device.

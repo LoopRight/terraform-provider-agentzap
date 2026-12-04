@@ -30,5 +30,5 @@ provider "agentzap" {
 
 - `api_token` (String, Sensitive) Organisation API token (`azt_…`). Or `AGENTZAP_API_TOKEN`.
 - `org` (String) Organisation slug, checked against the token's organisation. Or `AGENTZAP_ORG`.
-- `org_key` (String, Sensitive) The org signing key, needed only by `agentzap_device_approval`: the key file the web app's Org key page downloads (its JSON content), or the base64 private key. Or `AGENTZAP_ORG_KEY`. Keep it in a secret store, never in git.
+- `org_key` (String, Sensitive) The org signing key, needed only by `agentzap_device_approval`: the key file the web app's Org key page downloads (its JSON content: an ML-DSA-87 and an SLH-DSA-SHA2-256s private key). Or `AGENTZAP_ORG_KEY`. Key files from before the post-quantum-only release are refused. Keep it in a secret store, never in git.
 - `portal` (String) Portal URL. Default `https://agentzap.io`; or `AGENTZAP_PORTAL`.

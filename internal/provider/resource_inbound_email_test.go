@@ -3,7 +3,6 @@ package provider
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -19,6 +18,8 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
 
 	"github.com/LoopRight/terraform-provider-agentzap/internal/client"
 )
@@ -242,8 +243,8 @@ func fpFile(t *testing.T) string {
 }
 
 func enrolMailSender(t *testing.T, slug, token string) string {
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	sigPub := base64.StdEncoding.EncodeToString(pub)
+	pub, _, _ := mldsa87.GenerateKey(rand.Reader)
+	sigPub := base64.StdEncoding.EncodeToString(pub.Bytes())
 	body, _ := json.Marshal(map[string]string{"name": "tf-mail-bridge", "sigPub": sigPub})
 	req, _ := http.NewRequest("POST", strings.TrimRight(os.Getenv("AGENTZAP_PORTAL"), "/")+"/api/platform/mail/orgs/"+slug+"/enrol", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
