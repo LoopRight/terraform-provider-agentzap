@@ -36,7 +36,7 @@ resource "agentzap_device_approval" "alice_laptop" {
 | | What | Where from |
 |---|---|---|
 | `AGENTZAP_API_TOKEN` | organisation API token, `azt_…` | web app → API tokens (admins). Acts as its creator, on the administration API only; stops working when it expires, is revoked, or its creator is no longer an admin. |
-| `AGENTZAP_ORG_KEY` | the org signing key | web app → Org key → Download. **Only** needed by `agentzap_device_approval`. Keep it in your CI's secret store, never in git. |
+| `AGENTZAP_ORG_KEY` | the organisation key | web app → Organisation key → Download. **Only** needed by `agentzap_device_approval`. Keep it in your CI's secret store, never in git. |
 | `AGENTZAP_PORTAL` | portal URL | default `https://agentzap.io` |
 
 ## Device approval through GitOps
@@ -47,20 +47,20 @@ resource "agentzap_device_approval" "alice_laptop" {
 
 On apply the provider lists the organisation's devices, picks the one owned by that username whose public key has
 that fingerprint (it computes the fingerprint itself instead of trusting the portal's), checks that the configured
-org key is the organisation's current key and that the device's address is `username@<org domain>`, then signs
+organisation key is the organisation's current key and that the device's address is `username@<org domain>`, then signs
 `"agentzap-device-v3\n" + address + "\n" + deviceId + "\n" + devicePublicKey` (the device's ML-DSA-87 key, base64)
-with both halves of the org key: ML-DSA-87 and SLH-DSA-SHA2-256s, each with the context `agentzap-device-attestation`.
+with both halves of the organisation key: ML-DSA-87 and SLH-DSA-SHA2-256s, each with the context `agentzap-device-attestation`.
 Only the two signatures are sent. Every agent-zap client checks both on every encrypted-group member, so neither the
 portal nor a stolen API token can approve a device. `agentzap_devices` lists pending devices with their fingerprints
 and roles. SLH-DSA signing takes about a second per device.
 
-The org key file is the one the web app's Org key page downloads (`"v": 3`, post-quantum only). Key files from before
-the post-quantum-only release (Ed25519 or hybrid) are refused: create a new org key in the web app.
+The organisation key file is the one the web app's Organisation key page downloads (`"v": 3`, post-quantum only). Key files from before
+the post-quantum-only release (Ed25519 or hybrid) are refused: create a new organisation key in the web app.
 
 Devices nobody declared are never approved. A declared fingerprint that has not registered yet makes `apply` fail
 with an explanation. Destroying the resource (removing the line) **revokes** the device.
 
-A device has a **role**, which the org key signs too: `member` (the default) or `post-only`, a write-only sealed sender
+A device has a **role**, which the organisation key signs too: `member` (the default) or `post-only`, a write-only sealed sender
 such as the inbound-mail bridge that may post sealed messages but that clients never add to an MLS group. For
 `post-only` the signed bytes end in `"\nrole=post-only"` (member bytes are unchanged). Declare it with
 `role = "post-only"`; the role must match the one the device requested when it registered, so a regular agent is never
@@ -75,7 +75,7 @@ go generate ./...              # docs/ from the schema and examples/
 
 # acceptance tests against a local portal (see apps/portal/src/dev.ts)
 cd ../apps/portal
-pnpm exec tsx src/dev.ts create-org tfacc admin pw-admin-1     # org key in .agentzap-dev/tfacc.orgkey.json
+pnpm exec tsx src/dev.ts create-org tfacc admin pw-admin-1     # organisation key in .agentzap-dev/tfacc.orgkey.json
 pnpm exec tsx src/dev.ts api-token tfacc admin                 # prints azt_…
 pnpm exec tsx src/dev.ts add-user tfacc m1 pw-m1-1 --email m1@example.test
 cd -

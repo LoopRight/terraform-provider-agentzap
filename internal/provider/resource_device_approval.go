@@ -166,7 +166,7 @@ func roleMismatch(username string, d *client.Device, got, want string) string {
 // signs the attestation (bare JID, device ID, device key, role) and sends the signature.
 func (r *deviceApprovalResource) approve(ctx context.Context, d *client.Device, username, role string) error {
 	if r.c.OrgKey == nil {
-		return fmt.Errorf("approving devices needs the org signing key: set org_key or AGENTZAP_ORG_KEY (the key file from the web app's Org key page)")
+		return fmt.Errorf("approving devices needs the org signing key: set org_key or AGENTZAP_ORG_KEY (the key file from the web app's Organisation key page)")
 	}
 	org, err := r.c.Org_(ctx)
 	if err != nil {
