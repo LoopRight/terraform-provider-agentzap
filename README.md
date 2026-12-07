@@ -35,9 +35,51 @@ resource "agentzap_device_approval" "alice_laptop" {
 
 | | What | Where from |
 |---|---|---|
-| `AGENTZAP_API_TOKEN` | organisation API token, `azt_…` | web app → API tokens, or `agentzap admin token create <name>` (admins). Acts as its creator, on the administration API only; stops working when it expires, is revoked, or its creator is no longer an admin. |
+| `AGENTZAP_API_TOKEN` | organisation API token, `azt_…` | web app → API tokens, or `agentzap admin token create <name>` (admins). Acts as its creator, on the administration API only; stops working when it expires, is revoked, or its creator is no longer an admin. Not needed in GitHub Actions: see below. |
+| `AGENTZAP_OIDC` | `true`: sign in with the GitHub Actions job's OIDC token | attribute `oidc`. Needs `AGENTZAP_ORG` and a trusted identity (web app → Trusted identities, or `agentzap admin identity add`). |
+| `AGENTZAP_OIDC_AUDIENCE` | the OIDC token's audience | attribute `oidc_audience`; default `https://agentzap.io`, the trusted identity's default |
 | `AGENTZAP_ORG_KEY` | the organisation key | web app → Organisation key → Download. **Only** needed by `agentzap_device_approval`. Keep it in your CI's secret store, never in git. |
 | `AGENTZAP_PORTAL` | portal URL | default `https://agentzap.io` |
+
+Which credential the provider uses: the `api_token` attribute; else the `oidc` attribute (`false` turns OIDC off);
+else `AGENTZAP_OIDC=true`; else `AGENTZAP_API_TOKEN`; else OIDC when the job may request an OIDC token
+(`ACTIONS_ID_TOKEN_REQUEST_URL` is set). Explicit configuration always wins over detection.
+
+## GitHub Actions without a stored token
+
+A **trusted identity** lets a GitHub Actions job sign in with its own OIDC token: the provider requests one for the
+audience `https://agentzap.io`, exchanges it at the portal (`POST /api/v1/token`, RFC 8693) for a 15-minute access
+token, and exchanges again shortly before that expires, so long applies keep working. Details, the matching rules and
+what an access token may do: [docs/workload-identity.md](https://github.com/LoopRight/agent-zap/blob/main/docs/workload-identity.md).
+
+```sh
+# once, as an admin
+agentzap admin identity add infra-apply --repo acme/infrastructure --environment production --ref refs/heads/main --admin
+```
+
+```yaml
+permissions:
+  contents: read
+  id-token: write   # the job may request a GitHub OIDC token; no agent-zap token is stored
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: production          # protected: deployment branch main only, required reviewers if you like
+    env:
+      AGENTZAP_ORG: acme
+      AGENTZAP_OIDC: "true"
+      # only to approve devices: an environment secret, so only this job gets it
+      AGENTZAP_ORG_KEY: ${{ secrets.AGENTZAP_ORG_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform init -input=false && terraform apply -input=false -auto-approve
+```
+
+**Whoever can run that job can approve devices**, since it holds the organisation key: keep the environment protected
+(deployment branch `main`, required reviewers if you like) and the trusted identity on that same environment. If CI is
+ever compromised, rotate the organisation key (web app → Organisation key) and replace the secret.
 
 ## Device approval through GitOps
 

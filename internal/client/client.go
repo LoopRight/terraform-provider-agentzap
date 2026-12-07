@@ -1,6 +1,7 @@
 // Package client talks to the agent-zap portal's administration API (/api/v1/admin) with an organisation API
-// token (azt_…). It also holds the org signing key, when configured, to approve devices: the key never leaves this
-// process, only signatures are sent.
+// token (azt_…) or, in GitHub Actions, short-lived access tokens from the portal's token exchange (OIDCTokenSource).
+// It also holds the org signing key, when configured, to approve devices: the key never leaves this process, only
+// signatures are sent.
 package client
 
 import (
@@ -19,7 +20,8 @@ import (
 type Client struct {
 	Portal string
 	Org    string
-	Token  string
+	// Tokens gives the bearer token for each request: a StaticToken (API token) or an OIDCTokenSource.
+	Tokens TokenSource
 	// OrgKey signs device approvals; nil when the provider has no org key configured.
 	OrgKey *OrgKey
 	HTTP   *http.Client
@@ -42,33 +44,32 @@ func IsNotFound(err error) bool {
 }
 
 func New(portal, org, token string) *Client {
-	return &Client{Portal: strings.TrimRight(portal, "/"), Org: org, Token: token, HTTP: &http.Client{Timeout: 60 * time.Second}, UserAgent: "terraform-provider-agentzap"}
+	return NewWithTokens(portal, org, StaticToken(token))
+}
+
+// NewWithTokens is New with another token source (OIDCTokenSource in GitHub Actions).
+func NewWithTokens(portal, org string, tokens TokenSource) *Client {
+	return &Client{Portal: strings.TrimRight(portal, "/"), Org: org, Tokens: tokens, HTTP: &http.Client{Timeout: 60 * time.Second}, UserAgent: "terraform-provider-agentzap"}
 }
 
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
-	var body io.Reader
+	var payload []byte
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
 			return err
 		}
-		body = bytes.NewReader(b)
+		payload = b
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.Portal+"/api/v1/admin"+path, body)
-	if err != nil {
-		return err
+	res, raw, err := c.send(ctx, method, path, payload)
+	// an access token the portal no longer takes (its trusted identity was replaced, or it expired early): exchange
+	// a new one and try once more
+	if err == nil && res.StatusCode == http.StatusUnauthorized {
+		if inv, ok := c.Tokens.(invalidator); ok {
+			inv.Invalidate()
+			res, raw, err = c.send(ctx, method, path, payload)
+		}
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	req.Header.Set("User-Agent", c.UserAgent)
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	res, err := c.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
 	if err != nil {
 		return err
 	}
@@ -86,6 +87,33 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return json.Unmarshal(raw, out)
 	}
 	return nil
+}
+
+func (c *Client) send(ctx context.Context, method, path string, payload []byte) (*http.Response, []byte, error) {
+	token, err := c.Tokens.Token(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.Portal+"/api/v1/admin"+path, body)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("User-Agent", c.UserAgent)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	return res, raw, err
 }
 
 func esc(s string) string { return url.PathEscape(s) }
@@ -114,7 +142,7 @@ func (c *Client) Org_(ctx context.Context) (*Org, error) {
 		return nil, err
 	}
 	if c.Org != "" && o.Slug != c.Org {
-		return nil, fmt.Errorf("the API token belongs to organisation %q, not %q", o.Slug, c.Org)
+		return nil, fmt.Errorf("the token belongs to organisation %q, not %q", o.Slug, c.Org)
 	}
 	return &o, nil
 }

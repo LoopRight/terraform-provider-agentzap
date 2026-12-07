@@ -3,14 +3,14 @@
 page_title: "agentzap Provider"
 description: |-
   Manage an agent-zap https://agentzap.io organisation from git: members, bots, channels, repository routing and device approvals.
-  Authenticate with an organisation API token (web app → API tokens). It acts as the admin who created it. Approving devices additionally needs the org signing key: the provider signs each approval locally, and only the signature is sent; the portal never sees the key.
+  Authenticate with an organisation API token (web app → API tokens), which acts as the admin who created it, or, in GitHub Actions, with no stored secret at all: oidc = true trades the job's OIDC token for 15-minute access tokens of a trusted identity (web app → Trusted identities). Approving devices additionally needs the org signing key: the provider signs each approval locally, and only the signature is sent; the portal never sees the key.
 ---
 
 # agentzap Provider
 
 Manage an [agent-zap](https://agentzap.io) organisation from git: members, bots, channels, repository routing and **device approvals**.
 
-Authenticate with an organisation API token (web app → API tokens). It acts as the admin who created it. Approving devices additionally needs the **org signing key**: the provider signs each approval locally, and only the signature is sent; the portal never sees the key.
+Authenticate with an organisation API token (web app → API tokens), which acts as the admin who created it, or, in GitHub Actions, with no stored secret at all: `oidc = true` trades the job's OIDC token for 15-minute access tokens of a **trusted identity** (web app → Trusted identities). Approving devices additionally needs the **org signing key**: the provider signs each approval locally, and only the signature is sent; the portal never sees the key.
 
 ## Example Usage
 
@@ -19,6 +19,8 @@ provider "agentzap" {
   # portal  = "https://agentzap.io"   # or AGENTZAP_PORTAL
   org = "acme" # or AGENTZAP_ORG; checked against the token's organisation
   # api_token = …                     # AGENTZAP_API_TOKEN: web app → API tokens
+  # oidc      = true                  # AGENTZAP_OIDC: in GitHub Actions, no stored token: the job's OIDC token is
+  #                                   # exchanged for 15-minute access tokens (web app → Trusted identities)
   # org_key   = …                     # AGENTZAP_ORG_KEY: only to approve devices; never commit it
 }
 ```
@@ -28,7 +30,9 @@ provider "agentzap" {
 
 ### Optional
 
-- `api_token` (String, Sensitive) Organisation API token (`azt_…`). Or `AGENTZAP_API_TOKEN`.
-- `org` (String) Organisation slug, checked against the token's organisation. Or `AGENTZAP_ORG`.
+- `api_token` (String, Sensitive) Organisation API token (`azt_…`). Or `AGENTZAP_API_TOKEN`. Set here, it wins over `oidc`.
+- `oidc` (Boolean) Sign in with the GitHub Actions job's OIDC token (the job needs `permissions: id-token: write`): the provider exchanges it at the portal for a 15-minute access token, and again before that expires. Or `AGENTZAP_OIDC=true`. Default: on when no API token is set and the job can request an OIDC token (`ACTIONS_ID_TOKEN_REQUEST_URL`); `false` turns that off.
+- `oidc_audience` (String) The audience to request the OIDC token for; must be the trusted identity's. Default `https://agentzap.io`; or `AGENTZAP_OIDC_AUDIENCE`.
+- `org` (String) Organisation slug, checked against the token's organisation; required with `oidc`. Or `AGENTZAP_ORG`.
 - `org_key` (String, Sensitive) The org signing key, needed only by `agentzap_device_approval`: the key file the web app's Org key page downloads (its JSON content: an ML-DSA-87 and an SLH-DSA-SHA2-256s private key). Or `AGENTZAP_ORG_KEY`. Key files from before the post-quantum-only release are refused. Keep it in a secret store, never in git.
 - `portal` (String) Portal URL. Default `https://agentzap.io`; or `AGENTZAP_PORTAL`.
