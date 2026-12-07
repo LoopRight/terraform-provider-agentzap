@@ -42,9 +42,9 @@ func (p *agentzapProvider) Schema(_ context.Context, _ provider.SchemaRequest, r
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manage an [agent-zap](https://agentzap.io) organisation from git: members, bots, channels, " +
 			"repository routing and **device approvals**.\n\n" +
-			"Authenticate with an organisation API token (web app → API tokens), which acts as the admin who created it, " +
+			"Authenticate with an organisation API token (web app → API access), which acts as the admin who created it, " +
 			"or, in GitHub Actions, with no stored secret at all: `oidc = true` trades the job's OIDC token for " +
-			"15-minute access tokens of a **trusted identity** (web app → Trusted identities). " +
+			"15-minute access tokens of a **trusted identity** (web app → API access). " +
 			"Approving devices additionally needs the **org signing key**: the provider signs each approval locally, " +
 			"and only the signature is sent; the portal never sees the key.",
 		Attributes: map[string]schema.Attribute{
@@ -165,9 +165,9 @@ func chooseAuth(m providerModel, org string, getenv func(string) string) (auth, 
 	if !oidcOff && !envSet && getenv("ACTIONS_ID_TOKEN_REQUEST_URL") != "" && getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN") != "" {
 		return oidc()
 	}
-	return auth{}, errors.New("set api_token or AGENTZAP_API_TOKEN to an organisation API token (web app → API tokens), " +
+	return auth{}, errors.New("set api_token or AGENTZAP_API_TOKEN to an organisation API token (web app → API access), " +
 		"or in GitHub Actions sign in without a secret: oidc = true (or AGENTZAP_OIDC=true), org, and a trusted identity " +
-		"for the repository (web app → Trusted identities)")
+		"for the repository (web app → API access)")
 }
 
 func (p *agentzapProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {

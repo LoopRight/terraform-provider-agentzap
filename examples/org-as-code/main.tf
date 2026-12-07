@@ -1,6 +1,6 @@
 # An agent-zap organisation as code: channels, repository routing, people, a CI bot and the approved devices.
 #
-#   export AGENTZAP_API_TOKEN=azt_…                       # web app → API tokens
+#   export AGENTZAP_API_TOKEN=azt_…                       # web app → API access
 #   export AGENTZAP_ORG_KEY="$(cat agentzap-org-key-acme.json)"   # web app → Org key → Download (keep it in a secret store)
 #   tofu init && tofu plan
 #

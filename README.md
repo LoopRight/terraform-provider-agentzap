@@ -35,8 +35,8 @@ resource "agentzap_device_approval" "alice_laptop" {
 
 | | What | Where from |
 |---|---|---|
-| `AGENTZAP_API_TOKEN` | organisation API token, `azt_…` | web app → API tokens, or `agentzap admin token create <name>` (admins). Acts as its creator, on the administration API only; stops working when it expires, is revoked, or its creator is no longer an admin. Not needed in GitHub Actions: see below. |
-| `AGENTZAP_OIDC` | `true`: sign in with the GitHub Actions job's OIDC token | attribute `oidc`. Needs `AGENTZAP_ORG` and a trusted identity (web app → Trusted identities, or `agentzap admin identity add`). |
+| `AGENTZAP_API_TOKEN` | organisation API token, `azt_…` | web app → API access, or `agentzap admin token create <name>` (admins). Acts as its creator, on the administration API only; stops working when it expires, is revoked, or its creator is no longer an admin. Not needed in GitHub Actions: see below. |
+| `AGENTZAP_OIDC` | `true`: sign in with the GitHub Actions job's OIDC token | attribute `oidc`. Needs `AGENTZAP_ORG` and a trusted identity (web app → API access, or `agentzap admin identity add`). |
 | `AGENTZAP_OIDC_AUDIENCE` | the OIDC token's audience | attribute `oidc_audience`; default `https://agentzap.io`, the trusted identity's default |
 | `AGENTZAP_ORG_KEY` | the organisation key | web app → Organisation key → Download. **Only** needed by `agentzap_device_approval`. Keep it in your CI's secret store, never in git. |
 | `AGENTZAP_PORTAL` | portal URL | default `https://agentzap.io` |

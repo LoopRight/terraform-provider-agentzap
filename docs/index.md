@@ -3,14 +3,14 @@
 page_title: "agentzap Provider"
 description: |-
   Manage an agent-zap https://agentzap.io organisation from git: members, bots, channels, repository routing and device approvals.
-  Authenticate with an organisation API token (web app → API tokens), which acts as the admin who created it, or, in GitHub Actions, with no stored secret at all: oidc = true trades the job's OIDC token for 15-minute access tokens of a trusted identity (web app → Trusted identities). Approving devices additionally needs the org signing key: the provider signs each approval locally, and only the signature is sent; the portal never sees the key.
+  Authenticate with an organisation API token (web app → API access), which acts as the admin who created it, or, in GitHub Actions, with no stored secret at all: oidc = true trades the job's OIDC token for 15-minute access tokens of a trusted identity (web app → API access). Approving devices additionally needs the org signing key: the provider signs each approval locally, and only the signature is sent; the portal never sees the key.
 ---
 
 # agentzap Provider
 
 Manage an [agent-zap](https://agentzap.io) organisation from git: members, bots, channels, repository routing and **device approvals**.
 
-Authenticate with an organisation API token (web app → API tokens), which acts as the admin who created it, or, in GitHub Actions, with no stored secret at all: `oidc = true` trades the job's OIDC token for 15-minute access tokens of a **trusted identity** (web app → Trusted identities). Approving devices additionally needs the **org signing key**: the provider signs each approval locally, and only the signature is sent; the portal never sees the key.
+Authenticate with an organisation API token (web app → API access), which acts as the admin who created it, or, in GitHub Actions, with no stored secret at all: `oidc = true` trades the job's OIDC token for 15-minute access tokens of a **trusted identity** (web app → API access). Approving devices additionally needs the **org signing key**: the provider signs each approval locally, and only the signature is sent; the portal never sees the key.
 
 ## Example Usage
 
@@ -18,9 +18,9 @@ Authenticate with an organisation API token (web app → API tokens), which acts
 provider "agentzap" {
   # portal  = "https://agentzap.io"   # or AGENTZAP_PORTAL
   org = "acme" # or AGENTZAP_ORG; checked against the token's organisation
-  # api_token = …                     # AGENTZAP_API_TOKEN: web app → API tokens
+  # api_token = …                     # AGENTZAP_API_TOKEN: web app → API access
   # oidc      = true                  # AGENTZAP_OIDC: in GitHub Actions, no stored token: the job's OIDC token is
-  #                                   # exchanged for 15-minute access tokens (web app → Trusted identities)
+  #                                   # exchanged for 15-minute access tokens (web app → API access)
   # org_key   = …                     # AGENTZAP_ORG_KEY: only to approve devices; never commit it
 }
 ```
