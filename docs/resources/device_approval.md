@@ -3,18 +3,21 @@
 page_title: "agentzap_device_approval Resource - agentzap"
 subcategory: ""
 description: |-
-  Approves a person's (or bot's) device, identified by its key fingerprint: what agentzap login prints and the Devices page shows. The provider signs the approval with the org key (org_key) locally; devices whose fingerprint is not declared are never approved. Destroying the resource revokes the device.
+  Approves a person's (or bot's) device, identified by its key fingerprint: what agentzap login prints and the Devices page shows. The provider signs the approval locally with the org key or, better, a signing key (a sub-key the org key certified; org_key, AGENTZAP_SIGNING_KEY or AGENTZAP_ORG_KEY); devices whose fingerprint is not declared are never approved. Destroying the resource revokes the device.
   The device must have registered first (the person ran the one-line install). Until then apply fails with a message saying so, which is the point: a reviewed change in git approves exactly the machine with that key.
   role is part of what the org key signs. A post-only device (a write-only sealed sender such as the inbound-mail bridge) may post sealed messages, but clients refuse to add it to any MLS group, so it can never read a channel. The role must match the one the device requested when it registered: apply fails otherwise.
+  With a signing key, apply fails if its certificate expired (renew it with the root key), was revoked, or its scope doesn't allow the device's role and kind (person or bot).
 ---
 
 # agentzap_device_approval (Resource)
 
-Approves a person's (or bot's) device, identified by its key fingerprint: what `agentzap login` prints and the Devices page shows. The provider signs the approval with the org key (`org_key`) locally; devices whose fingerprint is not declared are never approved. Destroying the resource **revokes** the device.
+Approves a person's (or bot's) device, identified by its key fingerprint: what `agentzap login` prints and the Devices page shows. The provider signs the approval locally with the org key or, better, a signing key (a sub-key the org key certified; `org_key`, `AGENTZAP_SIGNING_KEY` or `AGENTZAP_ORG_KEY`); devices whose fingerprint is not declared are never approved. Destroying the resource **revokes** the device.
 
 The device must have registered first (the person ran the one-line install). Until then `apply` fails with a message saying so, which is the point: a reviewed change in git approves exactly the machine with that key.
 
 `role` is part of what the org key signs. A `post-only` device (a write-only sealed sender such as the inbound-mail bridge) may post sealed messages, but clients refuse to add it to any MLS group, so it can never read a channel. The role must match the one the device requested when it registered: `apply` fails otherwise.
+
+With a signing key, `apply` fails if its certificate expired (renew it with the root key), was revoked, or its scope doesn't allow the device's role and kind (person or bot).
 
 ## Example Usage
 

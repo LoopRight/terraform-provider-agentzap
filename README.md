@@ -38,7 +38,8 @@ resource "agentzap_device_approval" "alice_laptop" {
 | `AGENTZAP_API_TOKEN` | organisation API token, `azt_…` | web app → API access, or `agentzap admin token create <name>` (admins). Acts as its creator, on the administration API only; stops working when it expires, is revoked, or its creator is no longer an admin. Not needed in GitHub Actions: see below. |
 | `AGENTZAP_OIDC` | `true`: sign in with the GitHub Actions job's OIDC token | attribute `oidc`. Needs `AGENTZAP_ORG` and a trusted identity (web app → API access, or `agentzap admin identity add`). |
 | `AGENTZAP_OIDC_AUDIENCE` | the OIDC token's audience | attribute `oidc_audience`; default `https://agentzap.io`, the trusted identity's default |
-| `AGENTZAP_ORG_KEY` | the organisation key | web app → Organisation key → Download. **Only** needed by `agentzap_device_approval`. Keep it in your CI's secret store, never in git. |
+| `AGENTZAP_SIGNING_KEY` | a signing key (sub-key) file | web app → Organisation key → Signing keys → Create, or `agentzap admin signing-key create ci --root-key FILE`. **Only** needed by `agentzap_device_approval`. The organisation key certifies it for a limited time (90 days by default, at most a year) and scope, so the organisation key itself can stay offline. Renewing it is a new signature by the organisation key: devices it approved stay approved and the file doesn't change. Keep it in your CI's secret store, never in git. |
+| `AGENTZAP_ORG_KEY` | the organisation key, or a signing key file | web app → Organisation key → Download. Either file type works here (detected by its `type`); `AGENTZAP_SIGNING_KEY` wins when both are set, the `org_key` attribute wins over both. Prefer a signing key. |
 | `AGENTZAP_PORTAL` | portal URL | default `https://agentzap.io` |
 
 Which credential the provider uses: the `api_token` attribute; else the `oidc` attribute (`false` turns OIDC off);
@@ -69,17 +70,20 @@ jobs:
     env:
       AGENTZAP_ORG: acme
       AGENTZAP_OIDC: "true"
-      # only to approve devices: an environment secret, so only this job gets it
-      AGENTZAP_ORG_KEY: ${{ secrets.AGENTZAP_ORG_KEY }}
+      # only to approve devices: a signing key (sub-key) as an environment secret, so only this job gets it
+      AGENTZAP_SIGNING_KEY: ${{ secrets.AGENTZAP_SIGNING_KEY }}
     steps:
       - uses: actions/checkout@v5
       - uses: hashicorp/setup-terraform@v3
       - run: terraform init -input=false && terraform apply -input=false -auto-approve
 ```
 
-**Whoever can run that job can approve devices**, since it holds the organisation key: keep the environment protected
-(deployment branch `main`, required reviewers if you like) and the trusted identity on that same environment. If CI is
-ever compromised, rotate the organisation key (web app → Organisation key) and replace the secret.
+**Whoever can run that job can approve devices**, since it holds a signing key: keep the environment protected
+(deployment branch `main`, required reviewers if you like) and the trusted identity on that same environment. Limit the
+signing key's scope to what CI approves (e.g. only bots, or only post-only senders). If CI is ever compromised, revoke
+the signing key with the organisation key (web app → Organisation key → Signing keys, or `agentzap admin signing-key
+revoke`): every device it approved goes back to pending. The organisation key itself never was in CI. See
+[docs/signing-keys.md](https://github.com/LoopRight/agent-zap/blob/main/docs/signing-keys.md).
 
 ## Device approval through GitOps
 

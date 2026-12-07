@@ -1,7 +1,8 @@
 # An agent-zap organisation as code: channels, repository routing, people, a CI bot and the approved devices.
 #
 #   export AGENTZAP_API_TOKEN=azt_…                       # web app → API access
-#   export AGENTZAP_ORG_KEY="$(cat agentzap-org-key-acme.json)"   # web app → Org key → Download (keep it in a secret store)
+#   export AGENTZAP_SIGNING_KEY="$(cat agentzap-signing-key-acme-ci.json)"   # web app → Organisation key → Signing keys
+#                                                                            # (a sub-key; the org key stays offline)
 #   tofu init && tofu plan
 #
 # Approving a device: the person runs the one-line install, which prints the device's key fingerprint

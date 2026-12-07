@@ -21,7 +21,8 @@ provider "agentzap" {
   # api_token = …                     # AGENTZAP_API_TOKEN: web app → API access
   # oidc      = true                  # AGENTZAP_OIDC: in GitHub Actions, no stored token: the job's OIDC token is
   #                                   # exchanged for 15-minute access tokens (web app → API access)
-  # org_key   = …                     # AGENTZAP_ORG_KEY: only to approve devices; never commit it
+  # org_key   = …                     # AGENTZAP_SIGNING_KEY or AGENTZAP_ORG_KEY: only to approve devices; a signing
+  #                                   # key (sub-key) file or the org key file; never commit it
 }
 ```
 
@@ -34,5 +35,5 @@ provider "agentzap" {
 - `oidc` (Boolean) Sign in with the GitHub Actions job's OIDC token (the job needs `permissions: id-token: write`): the provider exchanges it at the portal for a 15-minute access token, and again before that expires. Or `AGENTZAP_OIDC=true`. Default: on when no API token is set and the job can request an OIDC token (`ACTIONS_ID_TOKEN_REQUEST_URL`); `false` turns that off.
 - `oidc_audience` (String) The audience to request the OIDC token for; must be the trusted identity's. Default `https://agentzap.io`; or `AGENTZAP_OIDC_AUDIENCE`.
 - `org` (String) Organisation slug, checked against the token's organisation; required with `oidc`. Or `AGENTZAP_ORG`.
-- `org_key` (String, Sensitive) The org signing key, needed only by `agentzap_device_approval`: the key file the web app's Org key page downloads (its JSON content: an ML-DSA-87 and an SLH-DSA-SHA2-256s private key). Or `AGENTZAP_ORG_KEY`. Key files from before the post-quantum-only release are refused. Keep it in a secret store, never in git.
+- `org_key` (String, Sensitive) The key that signs device approvals, needed only by `agentzap_device_approval`: a **signing key** file (`"type": "agentzap-signing-key"`, a sub-key the org key certified for a limited time and scope: web app → Organisation key → Signing keys, or `agentzap admin signing-key create`), or the org key file itself (`"type": "agentzap-org-key"`). The JSON content; the type is detected. Or `AGENTZAP_SIGNING_KEY` / `AGENTZAP_ORG_KEY` (either file in either). Prefer a signing key, so the org key can stay offline. Key files from before the post-quantum-only release are refused. Keep it in a secret store, never in git.
 - `portal` (String) Portal URL. Default `https://agentzap.io`; or `AGENTZAP_PORTAL`.

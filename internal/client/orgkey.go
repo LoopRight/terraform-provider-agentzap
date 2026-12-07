@@ -113,13 +113,20 @@ func (k *OrgKey) Fingerprint() string {
 // Device roles (packages/protocol DeviceRole): a member joins MLS groups and reads its rooms; a post-only device
 // (a write-only sealed sender such as the inbound-mail bridge) may post sealed messages, but clients refuse to add
 // it to any MLS group. The role is part of what the org signs.
+// A viewer (a read-only browser) and a custodial device (simple mode's hosted device) are approved in the web app,
+// never by the provider, but verifiers here (signing key checks, test vectors) know their bytes.
 const (
-	RoleMember   = "member"
-	RolePostOnly = "post-only"
+	RoleMember    = "member"
+	RolePostOnly  = "post-only"
+	RoleViewer    = "viewer"
+	RoleCustodial = "custodial"
 )
 
-// ValidateRole accepts "" (member), "member" and "post-only".
+// ValidateRole accepts the roles the provider approves: "" (member), "member" and "post-only".
 func ValidateRole(role string) error {
+	if role == RoleViewer || role == RoleCustodial {
+		return fmt.Errorf("device role %q is approved in the web app, not by the provider (expected %q or %q)", role, RoleMember, RolePostOnly)
+	}
 	_, err := roleSuffix(role)
 	return err
 }
@@ -129,7 +136,7 @@ func roleSuffix(role string) (string, error) {
 	switch role {
 	case "", RoleMember:
 		return "", nil
-	case RolePostOnly:
+	case RolePostOnly, RoleViewer, RoleCustodial:
 		return "\nrole=" + role, nil
 	}
 	return "", fmt.Errorf("unknown device role %q (expected %q or %q)", role, RoleMember, RolePostOnly)

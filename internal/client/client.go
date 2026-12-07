@@ -22,9 +22,9 @@ type Client struct {
 	Org    string
 	// Tokens gives the bearer token for each request: a StaticToken (API token) or an OIDCTokenSource.
 	Tokens TokenSource
-	// OrgKey signs device approvals; nil when the provider has no org key configured.
-	OrgKey *OrgKey
-	HTTP   *http.Client
+	// Key signs device approvals: the root org key or a signing key (sub-key); nil when none is configured.
+	Key  *ApprovalKey
+	HTTP *http.Client
 	// UserAgent identifies the provider version.
 	UserAgent string
 }
@@ -380,8 +380,30 @@ func (c *Client) Device(ctx context.Context, id string) (*Device, error) {
 
 // ApproveDevice sends an approval: orgSig (ML-DSA-87) and orgSigSlh (SLH-DSA-SHA2-256s) over the attestation bytes
 // for role; role is sent only when not member.
-func (c *Client) ApproveDevice(ctx context.Context, id, orgSig, orgSigSlh, role string) error {
-	return c.do(ctx, "POST", "/devices/"+esc(id)+"/approve", withRole(map[string]any{"orgSig": orgSig, "orgSigSlh": orgSigSlh}, role), nil)
+// ApproveDevice sends an approval. signer is the signing key's id when a signing key signed, "" for the root org key.
+func (c *Client) ApproveDevice(ctx context.Context, id, orgSig, orgSigSlh, role, signer string) error {
+	body := withRole(map[string]any{"orgSig": orgSig, "orgSigSlh": orgSigSlh}, role)
+	if signer != "" {
+		body["signer"] = signer
+	}
+	return c.do(ctx, "POST", "/devices/"+esc(id)+"/approve", body, nil)
+}
+
+// SigningKeys is the organisation's signing keys as the portal lists them (GET /admin/signing-keys): their newest
+// certificates and every revocation. The portal is not trusted: verify each against the root key.
+type SigningKeys struct {
+	SigningKeys []struct {
+		Certificate Certificate `json:"certificate"`
+	} `json:"signingKeys"`
+	Revocations []Revocation `json:"revocations"`
+}
+
+func (c *Client) SigningKeys(ctx context.Context) (*SigningKeys, error) {
+	var out SigningKeys
+	if err := c.do(ctx, "GET", "/signing-keys", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func withRole(body map[string]any, role string) map[string]any {

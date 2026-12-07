@@ -75,9 +75,12 @@ func (p *agentzapProvider) Schema(_ context.Context, _ provider.SchemaRequest, r
 			"org_key": schema.StringAttribute{
 				Optional:  true,
 				Sensitive: true,
-				MarkdownDescription: "The org signing key, needed only by `agentzap_device_approval`: the key file the " +
-					"web app's Org key page downloads (its JSON content: an ML-DSA-87 and an SLH-DSA-SHA2-256s private key). " +
-					"Or `AGENTZAP_ORG_KEY`. Key files from before the post-quantum-only release are refused. " +
+				MarkdownDescription: "The key that signs device approvals, needed only by `agentzap_device_approval`: " +
+					"a **signing key** file (`\"type\": \"agentzap-signing-key\"`, a sub-key the org key certified for a limited " +
+					"time and scope: web app → Organisation key → Signing keys, or `agentzap admin signing-key create`), or " +
+					"the org key file itself (`\"type\": \"agentzap-org-key\"`). The JSON content; the type is detected. " +
+					"Or `AGENTZAP_SIGNING_KEY` / `AGENTZAP_ORG_KEY` (either file in either). Prefer a signing key, so the org " +
+					"key can stay offline. Key files from before the post-quantum-only release are refused. " +
 					"Keep it in a secret store, never in git.",
 			},
 		},
@@ -193,13 +196,15 @@ func (p *agentzapProvider) Configure(ctx context.Context, req provider.Configure
 	}
 	c := client.NewWithTokens(portal, org, tokens)
 	c.UserAgent = ua
-	if key := pick(m.OrgKey, "AGENTZAP_ORG_KEY", ""); key != "" {
-		k, err := client.ParseOrgKey(key)
+	// the attribute wins; then the signing key (the day-to-day one), then the org key; either file works in either
+	// place (told apart by its "type")
+	if key := pick(m.OrgKey, "AGENTZAP_SIGNING_KEY", os.Getenv("AGENTZAP_ORG_KEY")); key != "" {
+		k, err := client.ParseApprovalKey(key)
 		if err != nil {
-			resp.Diagnostics.AddError("Invalid org key", err.Error())
+			resp.Diagnostics.AddError("Invalid org key or signing key", err.Error())
 			return
 		}
-		c.OrgKey = k
+		c.Key = k
 	}
 	resp.ResourceData = c
 	resp.DataSourceData = c

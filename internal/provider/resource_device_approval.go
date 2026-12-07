@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -47,13 +48,16 @@ func (r *deviceApprovalResource) Schema(_ context.Context, _ resource.SchemaRequ
 	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Approves a person's (or bot's) device, identified by its key fingerprint: what `agentzap login` " +
-			"prints and the Devices page shows. The provider signs the approval with the org key (`org_key`) locally; " +
+			"prints and the Devices page shows. The provider signs the approval locally with the org key or, better, a " +
+			"signing key (a sub-key the org key certified; `org_key`, `AGENTZAP_SIGNING_KEY` or `AGENTZAP_ORG_KEY`); " +
 			"devices whose fingerprint is not declared are never approved. Destroying the resource **revokes** the device.\n\n" +
 			"The device must have registered first (the person ran the one-line install). Until then `apply` fails with a " +
 			"message saying so, which is the point: a reviewed change in git approves exactly the machine with that key.\n\n" +
 			"`role` is part of what the org key signs. A `post-only` device (a write-only sealed sender such as the " +
 			"inbound-mail bridge) may post sealed messages, but clients refuse to add it to any MLS group, so it can never " +
-			"read a channel. The role must match the one the device requested when it registered: `apply` fails otherwise.",
+			"read a channel. The role must match the one the device requested when it registered: `apply` fails otherwise.\n\n" +
+			"With a signing key, `apply` fails if its certificate expired (renew it with the root key), was revoked, or its " +
+			"scope doesn't allow the device's role and kind (person or bot).",
 		Attributes: map[string]schema.Attribute{
 			"id":          schema.StringAttribute{Computed: true, MarkdownDescription: "The device ID.", PlanModifiers: keep},
 			"username":    schema.StringAttribute{Required: true, MarkdownDescription: "Owner's username (the part before @ in their agent-zap address).", PlanModifiers: replace},
@@ -162,27 +166,72 @@ func roleMismatch(username string, d *client.Device, got, want string) string {
 	return msg + " A regular person's or agent's device registers as a member and must not be approved as post-only (it could then never join a channel): remove role or set it to \"member\", or check that the fingerprint is the sealed sender's."
 }
 
-// approve checks that the org key is this organisation's and that the device belongs to `username` in it, then
-// signs the attestation (bare JID, device ID, device key, role) and sends the signature.
+// approve checks that the key is this organisation's (the root key itself, or a signing key the root certified, still
+// valid, not revoked and allowed to approve this role and kind) and that the device belongs to `username` in it, then
+// signs the attestation (bare JID, device ID, device key, role; with a signing key also the kind and its id) and sends
+// the signatures.
 func (r *deviceApprovalResource) approve(ctx context.Context, d *client.Device, username, role string) error {
-	if r.c.OrgKey == nil {
-		return fmt.Errorf("approving devices needs the org signing key: set org_key or AGENTZAP_ORG_KEY (the key file from the web app's Organisation key page)")
+	key := r.c.Key
+	if key == nil {
+		return fmt.Errorf("approving devices needs the org key or a signing key: set org_key, AGENTZAP_SIGNING_KEY or AGENTZAP_ORG_KEY (a key file from the web app's Organisation key page)")
 	}
 	org, err := r.c.Org_(ctx)
 	if err != nil {
 		return err
 	}
-	if m, s := r.c.OrgKey.PublicB64(); org.OrgPub == nil || org.OrgPub.Mldsa != m || org.OrgPub.Slh != s {
-		return fmt.Errorf("the configured org key (fingerprint %s) is not %s's current org key (%s)", r.c.OrgKey.Fingerprint(), org.Slug, strPtr(org.OrgKeyFingerprint))
-	}
 	if d.Jid != username+"@"+org.Domain {
 		return fmt.Errorf("device %s is registered to %s, not %s@%s", d.ID, d.Jid, username, org.Domain)
 	}
-	orgSig, orgSigSlh, err := r.c.OrgKey.SignDevice(d.Jid, d.ID, d.SigPub, role)
+	if key.Root != nil {
+		if m, s := key.Root.PublicB64(); org.OrgPub == nil || org.OrgPub.Mldsa != m || org.OrgPub.Slh != s {
+			return fmt.Errorf("the configured org key (fingerprint %s) is not %s's current org key (%s)", key.Root.Fingerprint(), org.Slug, strPtr(org.OrgKeyFingerprint))
+		}
+		orgSig, orgSigSlh, err := key.Root.SignDevice(d.Jid, d.ID, d.SigPub, role)
+		if err != nil {
+			return err
+		}
+		return r.c.ApproveDevice(ctx, d.ID, orgSig, orgSigSlh, role, "")
+	}
+	sk := key.Signing
+	if org.OrgPub == nil {
+		return fmt.Errorf("%s has no org key yet", org.Slug)
+	}
+	root, err := client.RootPublicFromB64(org.OrgPub.Mldsa, org.OrgPub.Slh)
 	if err != nil {
 		return err
 	}
-	return r.c.ApproveDevice(ctx, d.ID, orgSig, orgSigSlh, role)
+	if sk.Domain != org.Domain {
+		return fmt.Errorf("the configured %s belongs to %s, not %s", key.Describe(), sk.Domain, org.Domain)
+	}
+	// the file's certificate must be the root's; a renewal or a revocation the portal lists is taken into account
+	// (verified against the root too: the portal is not trusted)
+	set := client.NewSigningKeySet(org.Domain, root)
+	if err := set.AddCertificate(&sk.Cert); err != nil {
+		return fmt.Errorf("the configured %s is not certified by %s's current org key (%s): %v", key.Describe(), org.Slug, strPtr(org.OrgKeyFingerprint), err)
+	}
+	if listed, err := r.c.SigningKeys(ctx); err == nil {
+		for i := range listed.SigningKeys {
+			if c := &listed.SigningKeys[i].Certificate; c.ID == sk.ID {
+				_ = set.AddCertificate(c)
+			}
+		}
+		for i := range listed.Revocations {
+			_ = set.AddRevocation(&listed.Revocations[i])
+		}
+	} else if !client.IsNotFound(err) {
+		return fmt.Errorf("listing signing keys: %w", err)
+	}
+	if set.Revoked(sk.ID) {
+		return fmt.Errorf("the configured %s was revoked; create a new signing key with the root key", key.Describe())
+	}
+	if err := sk.UseCertificate(root, set.Certificate(sk.ID)); err != nil {
+		return err
+	}
+	orgSig, orgSigSlh, signer, err := sk.SignDevice(d.Jid, d.ID, d.SigPub, role, d.Kind, time.Now())
+	if err != nil {
+		return err
+	}
+	return r.c.ApproveDevice(ctx, d.ID, orgSig, orgSigSlh, role, signer)
 }
 
 func (r *deviceApprovalResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
