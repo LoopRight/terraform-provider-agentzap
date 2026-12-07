@@ -35,7 +35,7 @@ resource "agentzap_device_approval" "alice_laptop" {
 
 | | What | Where from |
 |---|---|---|
-| `AGENTZAP_API_TOKEN` | organisation API token, `azt_…` | web app → API tokens (admins). Acts as its creator, on the administration API only; stops working when it expires, is revoked, or its creator is no longer an admin. |
+| `AGENTZAP_API_TOKEN` | organisation API token, `azt_…` | web app → API tokens, or `agentzap admin token create <name>` (admins). Acts as its creator, on the administration API only; stops working when it expires, is revoked, or its creator is no longer an admin. |
 | `AGENTZAP_ORG_KEY` | the organisation key | web app → Organisation key → Download. **Only** needed by `agentzap_device_approval`. Keep it in your CI's secret store, never in git. |
 | `AGENTZAP_PORTAL` | portal URL | default `https://agentzap.io` |
 
