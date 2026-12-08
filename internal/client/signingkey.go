@@ -348,7 +348,7 @@ func (s *SigningKeySet) ApprovalError(id *Identity, now int64) error {
 	sigPub := base64.StdEncoding.EncodeToString(id.SigPub)
 	sig, sigSlh := base64.StdEncoding.EncodeToString(id.OrgSig), base64.StdEncoding.EncodeToString(id.OrgSigSlh)
 	if id.Signer == "" {
-		msg, err := AttestationBytes(id.Jid, id.Device, sigPub, id.Role)
+		msg, err := AttestationBytes(id.Jid, id.Device, sigPub, id.Role, kindOrUser(id.Kind), "")
 		if err != nil {
 			return err
 		}
@@ -361,7 +361,7 @@ func (s *SigningKeySet) ApprovalError(id *Identity, now int64) error {
 		return err
 	}
 	c := s.certs[id.Signer]
-	msg, err := SignerAttestationBytes(id.Jid, id.Device, sigPub, id.Role, id.Kind, id.Signer)
+	msg, err := AttestationBytes(id.Jid, id.Device, sigPub, id.Role, kindOrUser(id.Kind), id.Signer)
 	if err != nil {
 		return err
 	}
@@ -371,20 +371,6 @@ func (s *SigningKeySet) ApprovalError(id *Identity, now int64) error {
 		return errors.New("signing key's attestation signature invalid")
 	}
 	return nil
-}
-
-// SignerAttestationBytes is what a signing key signs to approve a device: the root attestation bytes, then the kind
-// and the signer's id.
-func SignerAttestationBytes(bareJid, deviceID, sigPubB64, role, kind, signer string) ([]byte, error) {
-	b, err := AttestationBytes(bareJid, deviceID, sigPubB64, role)
-	if err != nil {
-		return nil, err
-	}
-	kind = kindOrUser(kind)
-	if kind != "user" && kind != "bot" {
-		return nil, fmt.Errorf("unknown device kind %q", kind)
-	}
-	return append(b, []byte("\nkind="+kind+"\nsigner="+signer)...), nil
 }
 
 // Identity is a decoded device identity (packages/protocol attestation.ts encodeIdentity).
@@ -587,12 +573,12 @@ func (k *SigningKey) UseCertificate(root RootPublic, c *Certificate) error {
 }
 
 // SignDevice approves a device with the sub-key, after checking its certificate allows it at `now`: both halves sign
-// SignerAttestationBytes. Returns both signatures and the signer id the approval names.
+// AttestationBytes (with its id as the signer). Returns both signatures and the signer id the approval names.
 func (k *SigningKey) SignDevice(bareJid, deviceID, sigPubB64, role, kind string, now time.Time) (orgSig, orgSigSlh, signer string, err error) {
 	if err := permitError(&k.Cert, role, kind, now.Unix()); err != nil {
 		return "", "", "", err
 	}
-	msg, err := SignerAttestationBytes(bareJid, deviceID, sigPubB64, role, kind, k.ID)
+	msg, err := AttestationBytes(bareJid, deviceID, sigPubB64, role, kind, k.ID)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -602,7 +588,7 @@ func (k *SigningKey) SignDevice(bareJid, deviceID, sigPubB64, role, kind string,
 
 // signDeviceUnchecked signs without the certificate check (tests: a verifier must refuse what this makes).
 func (k *SigningKey) signDeviceUnchecked(bareJid, deviceID, sigPubB64, role, kind string) (string, string, error) {
-	msg, err := SignerAttestationBytes(bareJid, deviceID, sigPubB64, role, kind, k.ID)
+	msg, err := AttestationBytes(bareJid, deviceID, sigPubB64, role, kind, k.ID)
 	if err != nil {
 		return "", "", err
 	}

@@ -6,6 +6,7 @@ description: |-
   Approves a person's (or bot's) device, identified by its key fingerprint: what agentzap login prints and the Devices page shows. The provider signs the approval locally with the org key or, better, a signing key (a sub-key the org key certified; org_key, AGENTZAP_SIGNING_KEY or AGENTZAP_ORG_KEY); devices whose fingerprint is not declared are never approved. Destroying the resource revokes the device.
   The device must have registered first (the person ran the one-line install). Until then apply fails with a message saying so, which is the point: a reviewed change in git approves exactly the machine with that key.
   role is part of what the org key signs. A post-only device (a write-only sealed sender such as the inbound-mail bridge) may post sealed messages, but clients refuse to add it to any MLS group, so it can never read a channel. The role must match the one the device requested when it registered: apply fails otherwise.
+  kind (user or bot) is signed too: every client labels a bot's messages as a bot's, so it comes from this configuration, never from the portal; apply fails if the portal lists the device's owner as the other kind.
   With a signing key, apply fails if its certificate expired (renew it with the root key), was revoked, or its scope doesn't allow the device's role and kind (person or bot).
 ---
 
@@ -16,6 +17,8 @@ Approves a person's (or bot's) device, identified by its key fingerprint: what `
 The device must have registered first (the person ran the one-line install). Until then `apply` fails with a message saying so, which is the point: a reviewed change in git approves exactly the machine with that key.
 
 `role` is part of what the org key signs. A `post-only` device (a write-only sealed sender such as the inbound-mail bridge) may post sealed messages, but clients refuse to add it to any MLS group, so it can never read a channel. The role must match the one the device requested when it registered: `apply` fails otherwise.
+
+`kind` (`user` or `bot`) is signed too: every client labels a bot's messages as a bot's, so it comes from this configuration, never from the portal; `apply` fails if the portal lists the device's owner as the other kind.
 
 With a signing key, `apply` fails if its certificate expired (renew it with the root key), was revoked, or its scope doesn't allow the device's role and kind (person or bot).
 
@@ -35,6 +38,7 @@ resource "agentzap_device_approval" "mail_bridge" {
   username    = "mail"
   fingerprint = "9c1e 07ad 52b4 e8f3 6a20 d1c9 3f7b 845e"
   role        = "post-only"
+  kind        = "bot" # the bridge's user is a bot; the kind is signed too
 }
 ```
 
@@ -49,6 +53,7 @@ resource "agentzap_device_approval" "mail_bridge" {
 ### Optional
 
 - `device_id` (String) Pin a specific device ID. Normally left out: the fingerprint identifies the device.
+- `kind` (String) `user` (default: a person's device) or `bot` (a bot's device, e.g. CI or the inbound-mail bridge). Covered by the org signature (clients label a bot's messages), and must equal the kind of the owner on the portal: `apply` fails otherwise. Changing it replaces (revokes and re-approves) the device.
 - `role` (String) `member` (default: a regular person's or agent's device, which joins channels) or `post-only` (a write-only sealed sender such as the inbound-mail bridge: it may post sealed messages but is never added to an MLS group). Covered by the org signature, and must equal the role the device requested at registration. Changing it replaces (revokes and re-approves) the device.
 
 ### Read-Only

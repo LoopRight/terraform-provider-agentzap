@@ -127,11 +127,11 @@ func TestParseOrgKey(t *testing.T) {
 func TestSignDeviceVerifies(t *testing.T) {
 	k := testKey(t)
 	devicePub := testDevicePub()
-	orgSig, orgSigSlh, err := k.SignDevice("alice@acme.agentzap.io", "AbCdEf1234", devicePub, "")
+	orgSig, orgSigSlh, err := k.SignDevice("alice@acme.agentzap.io", "AbCdEf1234", devicePub, "", KindUser)
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, _ := AttestationBytes("alice@acme.agentzap.io", "AbCdEf1234", devicePub, RoleMember)
+	msg, _ := AttestationBytes("alice@acme.agentzap.io", "AbCdEf1234", devicePub, RoleMember, KindUser, "")
 	if !verifyBoth(t, k, msg, orgSig, orgSigSlh, attestationContext) {
 		t.Fatal("approval signatures do not verify")
 	}
@@ -195,13 +195,13 @@ func TestMatchesTypeScriptImplementation(t *testing.T) {
 	k := testKey(t)
 	mpub, spub := k.PublicB64()
 	jid, device, devicePub := "alice@acme.agentzap.io", "AbCdEf1234", testDevicePub()
-	memberBytes, _ := AttestationBytes(jid, device, devicePub, RoleMember)
-	postOnlyBytes, _ := AttestationBytes(jid, device, devicePub, RolePostOnly)
-	memberSig, memberSlh, err := k.SignDevice(jid, device, devicePub, RoleMember)
+	memberBytes, _ := AttestationBytes(jid, device, devicePub, RoleMember, KindUser, "")
+	postOnlyBytes, _ := AttestationBytes(jid, device, devicePub, RolePostOnly, KindBot, "")
+	memberSig, memberSlh, err := k.SignDevice(jid, device, devicePub, RoleMember, KindUser)
 	if err != nil {
 		t.Fatal(err)
 	}
-	postSig, postSlh, err := k.SignDevice(jid, device, devicePub, RolePostOnly)
+	postSig, postSlh, err := k.SignDevice(jid, device, devicePub, RolePostOnly, KindBot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,13 +237,15 @@ if (fp !== g.orgFp) fail("org key fingerprint differs: ts " + fp + ", go " + g.o
 if (keyFingerprint(g.devicePub) !== g.deviceFp) fail("device fingerprint differs: ts " + keyFingerprint(g.devicePub))
 const m = hex(attestationBytes(g.jid, g.device, g.devicePub))
 if (m !== g.memberHex) fail("member attestation bytes differ:\n ts " + m + "\n go " + g.memberHex)
-const p = hex(attestationBytes(g.jid, g.device, g.devicePub, "post-only"))
+const p = hex(attestationBytes(g.jid, g.device, g.devicePub, "post-only", "bot"))
 if (p !== g.postOnlyHex) fail("post-only attestation bytes differ:\n ts " + p + "\n go " + g.postOnlyHex)
-const id = (orgSig: string, orgSigSlh: string, role?: "member" | "post-only") =>
-  ({ v: 3 as const, jid: g.jid, device: g.device, sigPub: g.devicePub, orgSig, orgSigSlh, kind: "user" as const, role })
+const id = (orgSig: string, orgSigSlh: string, role?: "member" | "post-only", kind: "user" | "bot" = role === "post-only" ? "bot" : "user") =>
+  ({ v: 3 as const, jid: g.jid, device: g.device, sigPub: g.devicePub, orgSig, orgSigSlh, kind, role })
 if (!verifyAttestation(pub, id(g.memberSig, g.memberSlh))) fail("member approval does not verify")
 if (!verifyAttestation(pub, id(g.memberSig, g.memberSlh, "member"))) fail("member approval does not verify as member")
 if (verifyAttestation(pub, id(g.memberSig, g.memberSlh, "post-only"))) fail("member approval verifies as post-only")
+if (verifyAttestation(pub, id(g.memberSig, g.memberSlh, "member", "bot"))) fail("a person's approval verifies as a bot's")
+if (verifyAttestation(pub, id(g.postSig, g.postSlh, "post-only", "user"))) fail("a bot's approval verifies as a person's")
 if (!verifyAttestation(pub, id(g.postSig, g.postSlh, "post-only"))) fail("post-only approval does not verify as post-only")
 if (verifyAttestation(pub, id(g.postSig, g.postSlh, "member"))) fail("post-only approval verifies as member")
 if (verifyAttestation(pub, id(g.postSig, g.memberSlh, "member"))) fail("mixed signatures verify")

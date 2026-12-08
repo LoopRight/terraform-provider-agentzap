@@ -190,6 +190,7 @@ resource "agentzap_device_approval" "mail" {
   username    = "mail"
   fingerprint = local.mail_fingerprint
   role        = "post-only"
+  kind        = "bot"
 }
 locals { mail_fingerprint = file("` + fpFile(t) + `") }
 `,

@@ -142,20 +142,91 @@ func roleSuffix(role string) (string, error) {
 	return "", fmt.Errorf("unknown device role %q (expected %q or %q)", role, RoleMember, RolePostOnly)
 }
 
-// AttestationBytes is what both halves of the org key sign to approve a device (packages/protocol/src/attestation.ts),
-// with the role suffix for a non-member role. sigPubB64 is the device's ML-DSA-87 public key.
-func AttestationBytes(bareJid, deviceID, sigPubB64, role string) ([]byte, error) {
+// Device kinds, signed in every attestation: clients label a bot's messages.
+const (
+	KindUser = "user"
+	KindBot  = "bot"
+)
+
+func safeIDByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-'
+}
+
+// ValidAttestationJid: whether a bare jid may appear in the signed bytes (attestation.ts validAttestationJid):
+// <local>@<domain>, local 1–64 of A–Z a–z 0–9 . _ -, domain 1–253 of A–Z a–z 0–9 . -. Anything else (a newline above
+// all) could move a field boundary.
+func ValidAttestationJid(jid string) bool {
+	local, domain, ok := strings.Cut(jid, "@")
+	if !ok || len(local) < 1 || len(local) > 64 || len(domain) < 1 || len(domain) > 253 {
+		return false
+	}
+	for i := 0; i < len(local); i++ {
+		if !safeIDByte(local[i]) {
+			return false
+		}
+	}
+	for i := 0; i < len(domain); i++ {
+		if c := domain[i]; c == '_' || !safeIDByte(c) {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidAttestationDeviceID: whether a device id may appear in the signed bytes (attestation.ts
+// validAttestationDeviceId): 1–64 of A–Z a–z 0–9 . _ -.
+func ValidAttestationDeviceID(deviceID string) bool {
+	if len(deviceID) < 1 || len(deviceID) > 64 {
+		return false
+	}
+	for i := 0; i < len(deviceID); i++ {
+		if !safeIDByte(deviceID[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// AttestationBytes is what the approving key signs (packages/protocol/src/attestation.ts attestationBytes):
+//
+//	agentzap-device-v3\n<jid>\n<device>\n<base64 sigPub>[\nrole=<role>]\nkind=<user|bot>[\nsigner=<id>]
+//
+// The role line is there for a non-member role; the kind (KindUser or KindBot) always; the signer line when a signing
+// key approves (signer is its id; "" for the root key). sigPubB64 is the device's ML-DSA-87 public key. A jid or device
+// id outside the safe charset, an unknown role or kind or a malformed signer id is an error.
+func AttestationBytes(bareJid, deviceID, sigPubB64, role, kind, signer string) ([]byte, error) {
+	if !ValidAttestationJid(bareJid) {
+		return nil, fmt.Errorf("not an attestable jid: %q", bareJid)
+	}
+	if !ValidAttestationDeviceID(deviceID) {
+		return nil, fmt.Errorf("not an attestable device id: %q", deviceID)
+	}
+	for i := 0; i < len(sigPubB64); i++ {
+		if c := sigPubB64[i]; !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '/' || c == '=') {
+			return nil, errors.New("the device key is not base64")
+		}
+	}
 	suffix, err := roleSuffix(role)
 	if err != nil {
 		return nil, err
 	}
-	return []byte("agentzap-device-v3\n" + bareJid + "\n" + deviceID + "\n" + sigPubB64 + suffix), nil
+	if kind != KindUser && kind != KindBot {
+		return nil, fmt.Errorf("unknown device kind %q (expected %q or %q)", kind, KindUser, KindBot)
+	}
+	by := ""
+	if signer != "" {
+		if !signingKeyIDRe.MatchString(signer) {
+			return nil, errors.New("malformed signer id")
+		}
+		by = "\nsigner=" + signer
+	}
+	return []byte("agentzap-device-v3\n" + bareJid + "\n" + deviceID + "\n" + sigPubB64 + suffix + "\nkind=" + kind + by), nil
 }
 
-// SignDevice returns the two base64 approval signatures for a device with the given role: orgSig (ML-DSA-87) and
-// orgSigSlh (SLH-DSA-SHA2-256s), both with the attestation context. SLH-DSA takes about a second.
-func (k *OrgKey) SignDevice(bareJid, deviceID, sigPubB64, role string) (orgSig, orgSigSlh string, err error) {
-	msg, err := AttestationBytes(bareJid, deviceID, sigPubB64, role)
+// SignDevice returns the two base64 approval signatures for a device with the given role and kind: orgSig (ML-DSA-87)
+// and orgSigSlh (SLH-DSA-SHA2-256s), both with the attestation context. SLH-DSA takes about a second.
+func (k *OrgKey) SignDevice(bareJid, deviceID, sigPubB64, role, kind string) (orgSig, orgSigSlh string, err error) {
+	msg, err := AttestationBytes(bareJid, deviceID, sigPubB64, role, kind, "")
 	if err != nil {
 		return "", "", err
 	}

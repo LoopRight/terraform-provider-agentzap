@@ -31,6 +31,7 @@ type deviceApprovalModel struct {
 	Jid         types.String `tfsdk:"jid"`
 	Status      types.String `tfsdk:"status"`
 	Role        types.String `tfsdk:"role"`
+	Kind        types.String `tfsdk:"kind"`
 }
 
 func NewDeviceApprovalResource() resource.Resource { return &deviceApprovalResource{} }
@@ -56,6 +57,8 @@ func (r *deviceApprovalResource) Schema(_ context.Context, _ resource.SchemaRequ
 			"`role` is part of what the org key signs. A `post-only` device (a write-only sealed sender such as the " +
 			"inbound-mail bridge) may post sealed messages, but clients refuse to add it to any MLS group, so it can never " +
 			"read a channel. The role must match the one the device requested when it registered: `apply` fails otherwise.\n\n" +
+			"`kind` (`user` or `bot`) is signed too: every client labels a bot's messages as a bot's, so it comes from this " +
+			"configuration, never from the portal; `apply` fails if the portal lists the device's owner as the other kind.\n\n" +
 			"With a signing key, `apply` fails if its certificate expired (renew it with the root key), was revoked, or its " +
 			"scope doesn't allow the device's role and kind (person or bot).",
 		Attributes: map[string]schema.Attribute{
@@ -76,6 +79,13 @@ func (r *deviceApprovalResource) Schema(_ context.Context, _ resource.SchemaRequ
 					"(a write-only sealed sender such as the inbound-mail bridge: it may post sealed messages but is never added to " +
 					"an MLS group). Covered by the org signature, and must equal the role the device requested at registration. " +
 					"Changing it replaces (revokes and re-approves) the device.",
+				PlanModifiers: replace,
+			},
+			"kind": schema.StringAttribute{
+				Optional: true, Computed: true, Default: stringdefault.StaticString(client.KindUser),
+				MarkdownDescription: "`user` (default: a person's device) or `bot` (a bot's device, e.g. CI or the inbound-mail bridge). " +
+					"Covered by the org signature (clients label a bot's messages), and must equal the kind of the owner on the " +
+					"portal: `apply` fails otherwise. Changing it replaces (revokes and re-approves) the device.",
 				PlanModifiers: replace,
 			},
 		},
@@ -140,8 +150,22 @@ func (r *deviceApprovalResource) Create(ctx context.Context, req resource.Create
 			roleMismatch(username, d, got, role))
 		return
 	}
+	kind := m.Kind.ValueString()
+	if kind == "" {
+		kind = client.KindUser
+	}
+	if kind != client.KindUser && kind != client.KindBot {
+		resp.Diagnostics.AddAttributeError(path.Root("kind"), "Invalid kind", fmt.Sprintf("kind must be %q or %q, got %q", client.KindUser, client.KindBot, kind))
+		return
+	}
+	// the kind is signed: it comes from this configuration; the portal's report must agree (it is not trusted to say)
+	if got := kindOf(d); got != kind {
+		resp.Diagnostics.AddAttributeError(path.Root("kind"), "Device kind does not match",
+			fmt.Sprintf("Device %s of %s belongs to a %s on the portal, but this resource declares kind = %q. The kind is part of the org signature (clients label a bot's messages), so the provider only signs the kind declared here, and only if the portal agrees.", d.ID, username, got, kind))
+		return
+	}
 	if d.Status != "approved" {
-		if err := r.approve(ctx, d, username, role); err != nil {
+		if err := r.approve(ctx, d, username, role, kind); err != nil {
 			resp.Diagnostics.AddError("Approving the device failed", err.Error())
 			return
 		}
@@ -149,6 +173,7 @@ func (r *deviceApprovalResource) Create(ctx context.Context, req resource.Create
 	}
 	m.ID, m.DeviceID, m.Name, m.Jid, m.Status = types.StringValue(d.ID), types.StringValue(d.ID), types.StringValue(d.Name), types.StringValue(d.Jid), types.StringValue(d.Status)
 	m.Role = types.StringValue(role)
+	m.Kind = types.StringValue(kind)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
@@ -166,11 +191,19 @@ func roleMismatch(username string, d *client.Device, got, want string) string {
 	return msg + " A regular person's or agent's device registers as a member and must not be approved as post-only (it could then never join a channel): remove role or set it to \"member\", or check that the fingerprint is the sealed sender's."
 }
 
+// kindOf is the kind the portal reports for a device's owner ("user" when it says nothing).
+func kindOf(d *client.Device) string {
+	if d.Kind == "" {
+		return client.KindUser
+	}
+	return d.Kind
+}
+
 // approve checks that the key is this organisation's (the root key itself, or a signing key the root certified, still
 // valid, not revoked and allowed to approve this role and kind) and that the device belongs to `username` in it, then
-// signs the attestation (bare JID, device ID, device key, role; with a signing key also the kind and its id) and sends
-// the signatures.
-func (r *deviceApprovalResource) approve(ctx context.Context, d *client.Device, username, role string) error {
+// signs the attestation (bare JID, device ID, device key, role, the declared kind; with a signing key also its id) and
+// sends the signatures.
+func (r *deviceApprovalResource) approve(ctx context.Context, d *client.Device, username, role, kind string) error {
 	key := r.c.Key
 	if key == nil {
 		return fmt.Errorf("approving devices needs the org key or a signing key: set org_key, AGENTZAP_SIGNING_KEY or AGENTZAP_ORG_KEY (a key file from the web app's Organisation key page)")
@@ -186,7 +219,7 @@ func (r *deviceApprovalResource) approve(ctx context.Context, d *client.Device, 
 		if m, s := key.Root.PublicB64(); org.OrgPub == nil || org.OrgPub.Mldsa != m || org.OrgPub.Slh != s {
 			return fmt.Errorf("the configured org key (fingerprint %s) is not %s's current org key (%s)", key.Root.Fingerprint(), org.Slug, strPtr(org.OrgKeyFingerprint))
 		}
-		orgSig, orgSigSlh, err := key.Root.SignDevice(d.Jid, d.ID, d.SigPub, role)
+		orgSig, orgSigSlh, err := key.Root.SignDevice(d.Jid, d.ID, d.SigPub, role, kind)
 		if err != nil {
 			return err
 		}
@@ -227,7 +260,7 @@ func (r *deviceApprovalResource) approve(ctx context.Context, d *client.Device, 
 	if err := sk.UseCertificate(root, set.Certificate(sk.ID)); err != nil {
 		return err
 	}
-	orgSig, orgSigSlh, signer, err := sk.SignDevice(d.Jid, d.ID, d.SigPub, role, d.Kind, time.Now())
+	orgSig, orgSigSlh, signer, err := sk.SignDevice(d.Jid, d.ID, d.SigPub, role, kind, time.Now())
 	if err != nil {
 		return err
 	}
@@ -252,6 +285,7 @@ func (r *deviceApprovalResource) Read(ctx context.Context, req resource.ReadRequ
 	}
 	m.Username, m.Name, m.Jid, m.Status, m.DeviceID = types.StringValue(d.Username), types.StringValue(d.Name), types.StringValue(d.Jid), types.StringValue(d.Status), types.StringValue(d.ID)
 	m.Role = types.StringValue(d.RoleOrMember())
+	m.Kind = types.StringValue(kindOf(d))
 	if fp, err := client.Fingerprint(d.SigPub); err == nil {
 		if cur, err := client.NormalizeFingerprint(m.Fingerprint.ValueString()); err != nil || cur != fp {
 			m.Fingerprint = types.StringValue(fp)
@@ -297,11 +331,17 @@ func (r *deviceApprovalResource) ImportState(ctx context.Context, req resource.I
 	resp.Diagnostics.Append(resp.State.Set(ctx, &deviceApprovalModel{
 		ID: types.StringValue(d.ID), Username: types.StringValue(d.Username), Fingerprint: types.StringValue(fp), DeviceID: types.StringValue(d.ID),
 		Name: types.StringValue(d.Name), Jid: types.StringValue(d.Jid), Status: types.StringValue(d.Status), Role: types.StringValue(d.RoleOrMember()),
+		Kind: types.StringValue(kindOf(d)),
 	})...)
 }
 
-// ValidateConfig rejects unknown roles at plan time.
+// ValidateConfig rejects unknown roles and kinds at plan time.
 func (r *deviceApprovalResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var kind types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("kind"), &kind)...)
+	if !kind.IsNull() && !kind.IsUnknown() && kind.ValueString() != client.KindUser && kind.ValueString() != client.KindBot {
+		resp.Diagnostics.AddAttributeError(path.Root("kind"), "Invalid kind", fmt.Sprintf("kind must be %q or %q, got %q", client.KindUser, client.KindBot, kind.ValueString()))
+	}
 	var role types.String
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("role"), &role)...)
 	if resp.Diagnostics.HasError() || role.IsNull() || role.IsUnknown() {

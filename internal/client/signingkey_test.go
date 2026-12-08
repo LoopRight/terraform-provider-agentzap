@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
 )
 
 const (
@@ -299,6 +301,11 @@ type vectorFile struct {
 		Encoded          string            `json:"encoded"`
 		AttestationBytes string            `json:"attestationBytes"`
 	} `json:"approval"`
+	RootApproval struct {
+		Fields           map[string]string `json:"fields"`
+		Encoded          string            `json:"encoded"`
+		AttestationBytes string            `json:"attestationBytes"`
+	} `json:"rootApproval"`
 	Revocation      Revocation       `json:"revocation"`
 	RevocationBytes string           `json:"revocationBytes"`
 	Times           map[string]int64 `json:"times"`
@@ -340,7 +347,20 @@ func TestWriteGoVectors(t *testing.T) {
 	s1, _ := dec(sig)
 	s2, _ := dec(slh)
 	enc := EncodeIdentity(&Identity{Jid: jid, Device: "flux-1", Kind: "bot", Role: RolePostOnly, Signer: signer, SigPub: rawPub, OrgSig: s1, OrgSigSlh: s2})
-	att, _ := SignerAttestationBytes(jid, "flux-1", pub, RolePostOnly, "bot", signer)
+	att, _ := AttestationBytes(jid, "flux-1", pub, RolePostOnly, KindBot, signer)
+	// a root approval of a member bot device: the kind is signed by the root too
+	var xi [32]byte
+	xi[0] = 43
+	rpk, _ := mldsa87.NewKeyFromSeed(&xi)
+	rootPub := base64.StdEncoding.EncodeToString(rpk.Bytes())
+	ra, rb, err := root.SignDevice(jid, "ci-1", rootPub, RoleMember, KindBot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1, _ := dec(ra)
+	r2, _ := dec(rb)
+	rootEnc := EncodeIdentity(&Identity{Jid: jid, Device: "ci-1", Kind: KindBot, Role: RoleMember, SigPub: rpk.Bytes(), OrgSig: r1, OrgSigSlh: r2})
+	rootAtt, _ := AttestationBytes(jid, "ci-1", rootPub, RoleMember, KindBot, "")
 	m, s := root.PublicB64()
 	sm, ss := sub.publicRaw()
 	out := map[string]any{
@@ -354,6 +374,11 @@ func TestWriteGoVectors(t *testing.T) {
 			"fields":           map[string]string{"jid": jid, "device": "flux-1", "kind": "bot", "role": RolePostOnly, "signer": signer, "sigPub": pub},
 			"encoded":          base64.StdEncoding.EncodeToString(enc),
 			"attestationBytes": string(att),
+		},
+		"rootApproval": map[string]any{
+			"fields":           map[string]string{"jid": jid, "device": "ci-1", "kind": KindBot, "role": RoleMember, "sigPub": rootPub},
+			"encoded":          base64.StdEncoding.EncodeToString(rootEnc),
+			"attestationBytes": string(rootAtt),
 		},
 		"revocation":      rev,
 		"revocationBytes": string(RevocationBytes(rev)),
@@ -426,7 +451,7 @@ func checkVector(t *testing.T, file string) {
 	if string(EncodeIdentity(id)) != string(encoded) {
 		t.Fatal("identity encoding differs")
 	}
-	att, _ := SignerAttestationBytes(id.Jid, id.Device, fl["sigPub"], id.Role, id.Kind, id.Signer)
+	att, _ := AttestationBytes(id.Jid, id.Device, fl["sigPub"], id.Role, id.Kind, id.Signer)
 	if string(att) != v.Approval.AttestationBytes {
 		t.Fatal("attestation bytes differ")
 	}
@@ -454,4 +479,33 @@ func checkVector(t *testing.T, file string) {
 		t.Fatal(err)
 	}
 	wantErr(t, set.ApprovalError(id, v.Times["afterFirstExpiry"]), "revoked")
+	// the root's approval: its kind is signed too
+	rEncoded, _ := base64.StdEncoding.DecodeString(v.RootApproval.Encoded)
+	rid, err := DecodeIdentity(rEncoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rf := v.RootApproval.Fields
+	if rid.Jid != rf["jid"] || rid.Device != rf["device"] || rid.Kind != rf["kind"] || roleOrMember(rid.Role) != rf["role"] || rid.Signer != "" || base64.StdEncoding.EncodeToString(rid.SigPub) != rf["sigPub"] {
+		t.Fatalf("decoded root approval differs: %+v", rid)
+	}
+	if string(EncodeIdentity(rid)) != string(rEncoded) {
+		t.Fatal("root approval encoding differs")
+	}
+	if ratt, _ := AttestationBytes(rid.Jid, rid.Device, rf["sigPub"], rid.Role, rid.Kind, ""); string(ratt) != v.RootApproval.AttestationBytes {
+		t.Fatal("root attestation bytes differ")
+	}
+	if err := set.ApprovalError(rid, v.Times["valid"]); err != nil {
+		t.Fatalf("root approval: %v", err)
+	}
+	flipped := *rid
+	flipped.Kind = map[string]string{KindUser: KindBot, KindBot: KindUser}[rid.Kind]
+	wantErr(t, set.ApprovalError(&flipped, v.Times["valid"]), "signature invalid")
+}
+
+func roleOrMember(role string) string {
+	if role == "" {
+		return RoleMember
+	}
+	return role
 }

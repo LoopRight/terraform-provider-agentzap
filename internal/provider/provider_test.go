@@ -114,6 +114,7 @@ func TestAccDeviceApproval(t *testing.T) {
 resource "agentzap_device_approval" "ci" {
   username    = %q
   fingerprint = %q
+  kind        = "bot"
 }
 data "agentzap_devices" "pending" {
   status   = "pending"
@@ -160,6 +161,15 @@ resource "agentzap_device_approval" "x" {
 				ExpectError: regexp.MustCompile(`Invalid role`),
 			},
 			{
+				// the kind is signed: a bot's device is never approved as a person's (kind defaults to user)
+				Config: header + fmt.Sprintf(`
+resource "agentzap_device_approval" "x" {
+  username    = %q
+  fingerprint = %q
+}`, bot, fp),
+				ExpectError: regexp.MustCompile(`Device kind does not match`),
+			},
+			{
 				Config: cfg,
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("agentzap_device_approval.ci", "id", declared),
@@ -167,6 +177,7 @@ resource "agentzap_device_approval" "x" {
 					resource.TestCheckResourceAttr("agentzap_device_approval.ci", "name", "declared"),
 					resource.TestCheckResourceAttr("agentzap_device_approval.ci", "jid", bot+"@"+org.Domain),
 					resource.TestCheckResourceAttr("agentzap_device_approval.ci", "role", "member"),
+					resource.TestCheckResourceAttr("agentzap_device_approval.ci", "kind", "bot"),
 					// only the declared device is approved
 					resource.TestCheckResourceAttr("data.agentzap_devices.pending", "devices.#", "1"),
 					resource.TestCheckResourceAttr("data.agentzap_devices.pending", "devices.0.id", other),
@@ -229,6 +240,7 @@ provider "agentzap" { org_key = %q }
 resource "agentzap_device_approval" "x" {
   username    = %q
   fingerprint = %q
+  kind        = "bot"
 }`, string(wrong), bot, fp),
 			ExpectError: regexp.MustCompile(`is not .*current org key`),
 		}},

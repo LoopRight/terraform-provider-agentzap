@@ -94,8 +94,8 @@ revoke`): every device it approved goes back to pending. The organisation key it
 On apply the provider lists the organisation's devices, picks the one owned by that username whose public key has
 that fingerprint (it computes the fingerprint itself instead of trusting the portal's), checks that the configured
 organisation key is the organisation's current key and that the device's address is `username@<org domain>`, then signs
-`"agentzap-device-v3\n" + address + "\n" + deviceId + "\n" + devicePublicKey` (the device's ML-DSA-87 key, base64)
-with both halves of the organisation key: ML-DSA-87 and SLH-DSA-SHA2-256s, each with the context `agentzap-device-attestation`.
+`"agentzap-device-v3\n" + address + "\n" + deviceId + "\n" + devicePublicKey [+ "\nrole=<role>"] + "\nkind=<user|bot>"`
+(the device's ML-DSA-87 key, base64; with a signing key `"\nsigner=<id>"` follows) with both halves of the organisation key: ML-DSA-87 and SLH-DSA-SHA2-256s, each with the context `agentzap-device-attestation`.
 Only the two signatures are sent. Every agent-zap client checks both on every encrypted-group member, so neither the
 portal nor a stolen API token can approve a device. `agentzap_devices` lists pending devices with their fingerprints
 and roles. SLH-DSA signing takes about a second per device.
@@ -108,9 +108,14 @@ with an explanation. Destroying the resource (removing the line) **revokes** the
 
 A device has a **role**, which the organisation key signs too: `member` (the default) or `post-only`, a write-only sealed sender
 such as the inbound-mail bridge that may post sealed messages but that clients never add to an MLS group. For
-`post-only` the signed bytes end in `"\nrole=post-only"` (member bytes are unchanged). Declare it with
+`post-only` the signed bytes have `"\nrole=post-only"` (member bytes have no role line). Declare it with
 `role = "post-only"`; the role must match the one the device requested when it registered, so a regular agent is never
 approved as post-only by accident, nor a sealed sender as a member.
+
+The device's **kind** is signed as well: `user` (the default) or `bot`. Every client labels a bot's messages as a bot's,
+so the provider signs the kind declared in the configuration (`kind = "bot"` for CI, the mail bridge and other bots),
+never the portal's word, and `apply` fails if the portal lists the device's owner as the other kind. Devices approved
+before the kind was signed (December 2026) must be approved again.
 
 ## Development
 

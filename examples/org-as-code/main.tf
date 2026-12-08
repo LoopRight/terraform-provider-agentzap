@@ -77,9 +77,9 @@ output "bridge_password" {
 
 locals {
   devices = {
-    "alice-laptop" = { username = "alice", fingerprint = "4782 2f06 ab1d a62f 1d3d 1714 2290 0ecb" }
-    "bob-desktop"  = { username = "bob", fingerprint = "9c1e 77a0 5d42 0b3e e8f1 2a6c 4d90 13b7" }
-    "bridge"       = { username = "bridge", fingerprint = "e03b 51c9 8a7d 2f64 0c15 b9e2 7d38 a4f0" }
+    "alice-laptop" = { username = "alice", fingerprint = "4782 2f06 ab1d a62f 1d3d 1714 2290 0ecb", kind = "user" }
+    "bob-desktop"  = { username = "bob", fingerprint = "9c1e 77a0 5d42 0b3e e8f1 2a6c 4d90 13b7", kind = "user" }
+    "bridge"       = { username = "bridge", fingerprint = "e03b 51c9 8a7d 2f64 0c15 b9e2 7d38 a4f0", kind = "bot" }
   }
 }
 
@@ -87,6 +87,7 @@ resource "agentzap_device_approval" "devices" {
   for_each    = local.devices
   username    = each.value.username
   fingerprint = each.value.fingerprint
+  kind        = each.value.kind # signed: a bot's messages are labelled as a bot's
 }
 
 # Devices waiting for approval, to copy into the map above.
