@@ -38,6 +38,7 @@ resource "agentzap_device_approval" "mail_sender" {
   username    = "mail"
   fingerprint = "9c1e 07ad 52b4 e8f3 6a20 d1c9 3f7b 845e"
   role        = "post-only"
+  kind        = "bot"
   depends_on  = [agentzap_inbound_email.this]
 }
 ```
